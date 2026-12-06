@@ -15,17 +15,19 @@ Especificação das mensagens de controlo e dos pacotes de dados (secção
 
 | `type` | Sentido | Campos | Significado |
 |---|---|---|---|
-| `REGISTER` | nó → bootstrapper | `nome` | Entrada no overlay; repetido a cada 5 s como refresh (D18) |
+| `REGISTER` | nó → bootstrapper | `nome`, `papel` | Entrada no overlay; repetido a cada 5 s como refresh (D18). `papel` = `servidor` / `intermedio` / `cliente` (D58b) |
 | `REGISTER_OK` | bootstrapper → nó | `nome`, `ip`, `vizinhos: [{nome, ip}]` | IP do próprio nó e vizinhos configurados **já ativos** (D13) |
 | `REGISTER_ERR` | bootstrapper → nó | `motivo` | Nome não existe na topologia |
-| `HELLO` | nó ↔ nó | `nome`, `ip` | Primeira mensagem numa ligação nova, nos dois sentidos. `ip` = IP configurado onde o nó está à escuta (TCP 6000, UDP 6001) |
+| `HELLO` | nó ↔ nó | `nome`, `ip`, [`emergencia`] | Primeira mensagem numa ligação nova, nos dois sentidos. `ip` = IP configurado onde o nó está à escuta (TCP 6000, UDP 6001). `emergencia: true` num link de emergência (D58) |
+| `SUBSTITUTO` | nó → bootstrapper | `nome` | "Estou isolado": pede um vizinho de substituição (D58) |
+| `SUBSTITUTO_OK` | bootstrapper → nó | `vizinhos: [{nome, ip}]` | Sugestões por ordem: vizinhos dos vizinhos configurados, ativos e não clientes (intermédios primeiro); senão qualquer intermédio ativo |
 | `HEARTBEAT` | nó ↔ nó | `nome`, `t`, `eco`, `espera` | Sinal de vida a cada 2 s (D15) e medição do RTT do link (D24) |
 | `LEAVE` | nó → vizinhos e bootstrapper | `nome` | Saída limpa (D11) |
 
 Exemplos:
 
 ```json
-{"type": "REGISTER", "nome": "O3"}
+{"type": "REGISTER", "nome": "O3", "papel": "intermedio"}
 {"type": "REGISTER_OK", "nome": "O3", "ip": "10.0.2.10", "vizinhos": [{"nome": "O2", "ip": "10.0.1.10"}]}
 {"type": "HELLO", "nome": "O3", "ip": "10.0.0.20"}
 ```
@@ -36,7 +38,7 @@ Exemplos:
 |---|---|---|---|
 | `ANUNCIO` | servidor → todos (inundação) | `servidor`, `arranque`, `seq`, `fluxos`, `custo`, `saltos`, `caminho` | "Tenho estes fluxos". `custo` = atraso acumulado (ms) até ao servidor, `caminho` = nós por onde passou (D22, D24, D28, D29) |
 | `ATIVAR` | nó → a sua Origem | `fluxo` | Quero receber o fluxo (D31); sobe até ao 1.º nó já ativo (D32) |
-| `DESATIVAR` | nó → a sua Origem | `fluxo` | Deixei de precisar do fluxo (D31, poda D33, troca D38, suspensão D45) |
+| `DESATIVAR` | nó → a sua Origem | `fluxo` | Deixei de precisar do fluxo (D31, poda D33, troca D38, suspensão D45, qualquer falha da Origem D57) |
 | `ATIVAR_ERRO` | nó → quem pediu | `fluxo`, `motivo` | Não tenho rota para esse fluxo (D34, D44) |
 
 Exemplos:
@@ -90,15 +92,42 @@ Uma candidata sem novo anúncio há 6 s é apagada (D30).
 
 Quando um nó (não cliente) fica sem Destinos, envia `DESATIVAR` à sua Origem, e a poda sobe enquanto os nós de cima também ficarem vazios.
 
-### Falhas (D35–D38, D45, D47)
+### Falhas (D35–D38, D45, D47, D57)
 
 | Situação | Deteção | Reação |
 |---|---|---|
 | Origem perdida (`LEAVE`, TCP fechado, heartbeats) | imediata a 6 s | passa à melhor reserva (`ATIVAR`); sem reserva, espera por um anúncio |
-| Rota da Origem expirou | 6 s sem anúncio | idem |
+| Rota da Origem expirou | 6 s sem anúncio | passa à melhor reserva; a Origem antiga (se ainda é vizinha) recebe `DESATIVAR` (D57); sem reserva, espera por um anúncio |
 | Origem viva mas sem dados | ~1 s sem pacotes dela | com reserva: passa à reserva, a Origem recebe `DESATIVAR` e fica suspensa 10 s; **sem reserva: mantém a Origem** (D47) |
 | `ATIVAR_ERRO` da Origem | — | tenta reservas; sem reserva, passa o erro aos Destinos |
 | Rota melhor (>10% ou menos saltos) | 3 anúncios seguidos | troca sem corte: `ATIVAR` à nova, recebe pelas duas (descarta repetidos), `DESATIVAR` à antiga quando chega o 1.º pacote pela nova |
+
+**Regra geral (D57):** sempre que um nó deixa de usar um vizinho como Origem, por qualquer motivo, envia-lhe `DESATIVAR` (se ainda for vizinho), para sair dos Destinos dele.
+
+### Fail-safe: nó isolado (D58) e retoma no cliente (D59)
+
+Se um nó fica **sem nenhum vizinho** (mas a rede IP ainda funciona — ex.: só
+morreu o programa do vizinho, o router continua a encaminhar):
+
+1. Pede `SUBSTITUTO` ao bootstrapper — logo, se perdeu o último vizinho; no
+   arranque, só se continuar isolado ao fim de 15 s (D58a). Repete a cada 5 s
+   enquanto estiver isolado.
+2. Liga-se à 1.ª sugestão que responder, com `HELLO` + `emergencia: true` →
+   **link de emergência** (o `v` mostra-o como tal nos dois lados). Os
+   anúncios passam por ele como por qualquer link, por isso os fluxos voltam
+   a estar disponíveis.
+3. Quando um vizinho original volta (refresh, D18/D21), as rotas por ele
+   reaparecem e as trocas normais (D37/D38) mudam os fluxos se for melhor. O
+   nó que abriu o link de emergência fecha-o (`LEAVE` só nesse link) quando
+   **nenhum fluxo o usa** (como Origem, nova Origem ou Destino) — sem cortes.
+
+```
+S2 ── ✘ O6 ── O5            S2 ┄┄emergência┄┄ O5      (o IP continua a passar por n1)
+```
+
+No cliente (D59): se um fluxo que está a ver falha, fica "à espera" e, de
+1 em 1 s, pede-o de novo mal ele volte a ser anunciado (até `parar`). Os
+pacotes que faltaram durante a falha contam como perdidos.
 
 ## Pacotes de dados (D23, D42, D46)
 
@@ -114,6 +143,28 @@ UDP, porta 6001. Cada nó, ao reencaminhar, escreve o seu nome como remetente.
 - RTP versão 2, tipo 26 (MJPEG), nº de sequência de 16 bits, timestamp em ms.
 - Na Etapa 2 o conteúdo é de teste (1000 bytes, 20 pacotes/s por fluxo); na Etapa 4 passa a ser um frame do vídeo.
 - Um nó só aceita pacotes da sua Origem (ou da nova Origem numa troca), descarta os repetidos pelo nº de sequência e envia uma cópia a cada Destino.
+
+## PING de teste de percurso — Etapa 3 (D51)
+
+Pacote de dados (mesmo formato acima) com **tipo RTP 96** e conteúdo JSON:
+
+```json
+{"id": "1795530000000-3", "n": 3, "fluxo": "O1/movie.Mjpeg",
+ "caminho": [["O1", 1795530012345.1], ["O2", 1795530012345.8], ["O3", 1795530012346.4]]}
+```
+
+- Gerado pelo servidor com o comando `p [fluxo]`.
+- Cada nó aceita-o como o vídeo (só da Origem), acrescenta `[nome, hora em ms]`
+  ao `caminho`, escreve uma linha no log e envia uma cópia a cada Destino.
+- Cada nó descarta ids de PING que já reencaminhou.
+- O cliente mostra, por exemplo:
+
+```
+PING O1/movie.Mjpeg #3 recebido: 3 saltos, 1.32 ms desde o servidor
+   O1     +   0.00 ms   (acumulado    0.00 ms)
+   O2     +   0.70 ms   (acumulado    0.70 ms)
+   O3     +   0.62 ms   (acumulado    1.32 ms)
+```
 
 ## Interações — Etapa 1
 
@@ -189,10 +240,11 @@ Comandos no terminal de cada nó (D41):
 | `t` | todos | tabela de rotas (fluxos, Origem, Destinos, candidatas, estatísticas de dados) |
 | `v` | todos | vizinhos e atraso medido de cada link |
 | `x` | todos | liga/desliga uma falha simulada **só nos dados** (para testar a D36/D45/D47) |
+| `p [fluxo]` | servidor | envia um PING de teste de percurso (sem argumento: todos os fluxos ativos) |
 | `h` | todos | ajuda |
 | `l` | cliente | fluxos disponíveis |
 | `ver <fluxo>` / `parar <fluxo>` | cliente | começar / deixar de ver |
-| `e` | cliente | estatísticas: recebidos, perdidos, duplicados |
+| `e` | cliente | estatísticas: recebidos, perdidos, duplicados; fluxos "à espera de que volte" (D59) |
 
 Teste local da Etapa 2 (Linux; um terminal por nó):
 

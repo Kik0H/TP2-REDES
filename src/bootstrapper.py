@@ -10,6 +10,11 @@ se regista, responde com os vizinhos configurados que JÁ estão ativos (D13).
 Os nós repetem o REGISTER a cada 5 s (refresh, D18). Um nó que não renova
 o registo há mais de 15 s é considerado inativo e esquecido.
 
+Fail-safe (D58): um nó que fica sem vizinhos envia SUBSTITUTO; a resposta
+sugere, por ordem, os "vizinhos dos vizinhos" configurados que estão ativos e
+não são clientes (intermédios primeiro, depois servidores); se não houver
+nenhum, qualquer intermédio ativo. O papel de cada nó (campo "papel") vem no REGISTER (D58b).
+
 Formato do ficheiro:
     {
       "O1": {"ip": "10.0.0.10", "vizinhos": ["O2"]},
@@ -36,6 +41,7 @@ class Bootstrapper:
         self.topologia = topologia          # nome -> {"ip", "vizinhos"} {O2: {"1123", "O1,O3"}}
         self.ip_escuta = ip_escuta        
         self.ativos = {}                    # nome -> hora do último REGISTER
+        self.tipos = {}                     # nome -> "servidor"/"intermedio"/"cliente" (D58b)
         self.lock = threading.Lock()        # protege self.ativos (D08)
 
     # -- arranque ----------------------------------------------------------
@@ -61,7 +67,10 @@ class Bootstrapper:
                     return
                 tipo = msg["type"]
                 if tipo == P.REGISTER:
-                    sock.sendall(P.codificar(self.registar(msg.get("nome"), addr)))
+                    sock.sendall(P.codificar(self.registar(msg.get("nome"), addr,
+                                                           msg.get("papel"))))
+                elif tipo == P.SUBSTITUTO:
+                    sock.sendall(P.codificar(self.substituto(msg.get("nome"))))
                 elif tipo == P.LEAVE:
                     self.sair(msg.get("nome"))
                 else:
@@ -69,7 +78,7 @@ class Bootstrapper:
             except (OSError, ValueError) as e:
                 log.warning("erro a atender %s: %s", addr[0], e)
 
-    def registar(self, nome, addr):
+    def registar(self, nome, addr, tipo_no=None):
         if nome not in self.topologia:
             log.warning("REGISTER recusado: '%s' (de %s) não existe na topologia",
                         nome, addr[0])
@@ -79,6 +88,8 @@ class Bootstrapper:
             self._expirar()
             novo = nome not in self.ativos
             self.ativos[nome] = time.monotonic()
+            if tipo_no:
+                self.tipos[nome] = tipo_no
             vizinhos = [
                 {"nome": v, "ip": self.topologia[v]["ip"]}
                 for v in self.topologia[nome]["vizinhos"]
@@ -93,6 +104,36 @@ class Bootstrapper:
             log.debug("(refresh) " + texto, *args)   # refresh: só com -v
         return P.mensagem(P.REGISTER_OK, nome=nome,
                           ip=self.topologia[nome]["ip"], vizinhos=vizinhos)
+
+    def substituto(self, nome):
+        """
+        D58: nó isolado pede um vizinho de substituição. Sugere os vizinhos dos
+        seus vizinhos configurados (ativos, não clientes, intermédios primeiro);
+        se não houver, qualquer intermédio ativo.
+        """
+        if nome not in self.topologia:
+            return P.mensagem(P.SUBSTITUTO_OK, vizinhos=[])
+        with self.lock:
+            self._expirar()
+            proprios = set(self.topologia[nome]["vizinhos"])
+
+            def serve(n):
+                return (n != nome and n not in proprios and n in self.ativos
+                        and self.tipos.get(n) != "cliente")
+
+            ordem = {"intermedio": 0, "servidor": 1}
+            cands = sorted({w for v in proprios for w in self.topologia[v]["vizinhos"]
+                            if serve(w)},
+                           key=lambda n: (ordem.get(self.tipos.get(n), 2), n))
+            origem_sugestao = "vizinhos dos vizinhos"
+            if not cands:
+                cands = sorted(n for n in self.ativos
+                               if serve(n) and self.tipos.get(n) == "intermedio")
+                origem_sugestao = "qualquer intermédio ativo"
+            vizinhos = [{"nome": n, "ip": self.topologia[n]["ip"]} for n in cands]
+        log.info("SUBSTITUTO pedido por %s (isolado) -> %s (%s)", nome,
+                 cands or "nenhum disponível", origem_sugestao)
+        return P.mensagem(P.SUBSTITUTO_OK, vizinhos=vizinhos)
 
     def sair(self, nome):
         with self.lock:

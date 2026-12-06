@@ -30,11 +30,14 @@ bloquear com o lock na mão, as mensagens a enviar são juntadas numa lista
 ("ações") e enviadas depois de o largar.
 """
 
+import json
 import logging
 import socket
+import statistics
 import sys
 import threading
 import time
+from collections import deque
 
 import protocolo as P
 from rotas import Candidata, Rota, comparar, comparar_candidatas, melhor_candidata
@@ -54,7 +57,8 @@ class Vizinho:
         self.sock = sock
         self.leitor = leitor
         self.ultimo_contacto = time.monotonic()
-        self.atraso = None                    # ms, suavizado (D24, D39)
+        self.atraso = None                    # ms, mediana das medições (D24, D55)
+        self.medicoes = deque(maxlen=P.MEDIANA_N)
         self.hb_t_peer = None                 # último "t" recebido do vizinho
         self.hb_recebido = None               # quando o recebemos (ms)
         self._lock_envio = threading.Lock()   # várias threads podem enviar
@@ -64,12 +68,13 @@ class Vizinho:
             self.sock.sendall(P.codificar(msg))
 
     def registar_rtt(self, rtt_ms):
-        """Nova medição de RTT -> atualiza o atraso do link (≈ RTT/2, D39)."""
-        medicao = max(rtt_ms, 0.0) / 2.0
-        if self.atraso is None:
-            self.atraso = medicao
-        else:
-            self.atraso = (1 - P.ALFA_ATRASO) * self.atraso + P.ALFA_ATRASO * medicao
+        """
+        Nova medição de RTT -> atraso do link ≈ RTT/2 (D24). O valor usado é a
+        mediana das últimas 5 medições (D55, substitui a média exponencial da
+        D39): um pico isolado (ex.: CPU ocupado) não muda o resultado.
+        """
+        self.medicoes.append(max(rtt_ms, 0.0) / 2.0)
+        self.atraso = statistics.median(self.medicoes)
 
     def atraso_ou_omissao(self):
         return self.atraso if self.atraso is not None else P.ATRASO_DESCONHECIDO
@@ -87,6 +92,7 @@ class Vizinho:
 
 class No:
 
+    TIPO = "intermedio"          # enviado no REGISTER (D58b); Servidor/Cliente mudam
     TENTATIVAS_LIGACAO = 3
     INTERVALO_TENTATIVAS = 0.5   # s
     PERIODO_MANUTENCAO = 0.2     # s
@@ -105,6 +111,11 @@ class No:
         self._udp = None
         self._a_religar = set()              # vizinhos com religação em curso
         self.falha_dados_simulada = False    # comando "x": testar a D36/D45
+        # Fail-safe (D58): links de emergência quando o nó fica isolado
+        self.emergencia = set()              # vizinhos ligados por emergência
+        self._arranque = None                # hora do arranque (D58a)
+        self._perdeu_todos = False           # ficou sem vizinhos depois de os ter
+        self._ultimo_pedido_subst = 0.0
         self.log = logging.getLogger(nome)
 
     # =====================================================================
@@ -113,16 +124,37 @@ class No:
     def _registar(self):
         """REGISTER no bootstrapper (registo inicial e refresh, D18)."""
         resp = P.pedido_resposta(self.ip_bootstrapper, P.PORTA_BOOTSTRAPPER,
-                                 P.mensagem(P.REGISTER, nome=self.nome))
+                                 P.mensagem(P.REGISTER, nome=self.nome, papel=self.TIPO))
         if resp is None or resp["type"] != P.REGISTER_OK:
             motivo = resp.get("motivo") if resp else "sem resposta"
             raise RuntimeError("registo recusado pelo bootstrapper: %s" % motivo)
         return resp
 
+    REGISTO_TENTATIVAS_INTERVALO = 2.0    # s (D53)
+    REGISTO_TENTATIVAS_LIMITE = 30.0      # s
+
+    def _registar_no_arranque(self):
+        """
+        Registo inicial, tentando de novo durante até 30 s se a rede ainda não
+        estiver pronta (ex.: logo após o ▶ no CORE, o OSPF ainda não convergiu)
+        (D53). Uma recusa do bootstrapper (RuntimeError) não é repetida.
+        """
+        fim = time.monotonic() + self.REGISTO_TENTATIVAS_LIMITE
+        while True:
+            try:
+                return self._registar()
+            except OSError as e:
+                if time.monotonic() >= fim:
+                    raise
+                self.log.warning("bootstrapper %s inalcançável (%s); nova tentativa em %.0f s",
+                                 self.ip_bootstrapper, e, self.REGISTO_TENTATIVAS_INTERVALO)
+                time.sleep(self.REGISTO_TENTATIVAS_INTERVALO)
+
     def arrancar(self):
         # 1. Registo no bootstrapper
-        resp = self._registar()
+        resp = self._registar_no_arranque()
         self.ip = resp["ip"]
+        self._arranque = time.monotonic()
         self.log.info("registado no bootstrapper com IP %s; vizinhos ativos: %s",
                       self.ip, [v["nome"] for v in resp["vizinhos"]])
 
@@ -145,6 +177,7 @@ class No:
         self._thread(self._ciclo_heartbeat, "heartbeat")
         self._thread(self._ciclo_refresh, "refresh")
         self._thread(self._ciclo_manutencao, "manutencao")
+        self._thread(self._ciclo_failsafe, "failsafe")
         if self.com_comandos:
             self._thread(self._ciclo_comandos, "comandos")
 
@@ -180,8 +213,12 @@ class No:
     # =====================================================================
     # Estabelecimento de ligações
     # =====================================================================
-    def ligar(self, nome, ip, tentativas=None):
-        """Liga-se ativamente a um vizinho e troca HELLO nos dois sentidos."""
+    def ligar(self, nome, ip, tentativas=None, emergencia=False):
+        """
+        Liga-se ativamente a um vizinho e troca HELLO nos dois sentidos.
+        Com emergencia=True o HELLO diz ao outro lado que é um link de
+        emergência (D58), para ele o mostrar como tal.
+        """
         tentativas = tentativas or self.TENTATIVAS_LIGACAO
         for tentativa in range(1, tentativas + 1):
             try:
@@ -197,7 +234,10 @@ class No:
         try:
             leitor = P.LeitorLinhas(sock)
             t0 = agora_ms()
-            sock.sendall(P.codificar(P.mensagem(P.HELLO, nome=self.nome, ip=self.ip)))
+            hello = P.mensagem(P.HELLO, nome=self.nome, ip=self.ip)
+            if emergencia:
+                hello["emergencia"] = True
+            sock.sendall(P.codificar(hello))
             resp = leitor.ler()                    # espera o HELLO de volta
             rtt = agora_ms() - t0                  # 1.ª estimativa do RTT (D24)
             if resp is None or resp["type"] != P.HELLO:
@@ -234,8 +274,12 @@ class No:
             self.log.warning("ligação de %s rejeitada: %s", addr[0], e)
             sock.close()
             return
-        self.log.info("HELLO recebido de %s (%s), HELLO enviado de volta",
-                      msg["nome"], addr[0])
+        self.log.info("HELLO recebido de %s (%s), HELLO enviado de volta%s",
+                      msg["nome"], addr[0],
+                      " — link de emergência (D58)" if msg.get("emergencia") else "")
+        if msg.get("emergencia"):
+            with self.lock:
+                self.emergencia.add(msg["nome"])
         # o IP de origem da ligação pode não ser o IP configurado do vizinho
         # (várias interfaces, D09): usa-se o IP que ele próprio indica no HELLO,
         # que é onde ele está à escuta (TCP 6000 e UDP 6001)
@@ -295,6 +339,9 @@ class No:
             removido = self.vizinhos.get(viz.nome) is viz
             if removido:
                 del self.vizinhos[viz.nome]
+                self.emergencia.discard(viz.nome)
+                if not self.vizinhos:
+                    self._perdeu_todos = True       # D58: pede substituto já
         viz.fechar()
         if removido and self.a_correr.is_set():
             self.log.info("vizinho %s perdido (%s); vizinhos: %s",
@@ -384,6 +431,77 @@ class No:
                     self._a_religar.discard(nome)
 
         self._thread(tarefa, "religar-" + nome)
+
+    # =====================================================================
+    # Fail-safe: vizinho de substituição quando o nó fica isolado (D58)
+    # =====================================================================
+    def _ciclo_failsafe(self):
+        """
+        * Sem vizinhos: pede um substituto ao bootstrapper — logo, se perdeu o
+          último vizinho; no arranque, só se continuar isolado há 15 s (D58a).
+          Repete a cada 5 s enquanto estiver isolado.
+        * Com um vizinho "normal" de volta: fecha os links de emergência que
+          abriu e que já nenhum fluxo usa (sem cortes, D58).
+        """
+        while self.a_correr.is_set():
+            time.sleep(0.5)
+            agora = time.monotonic()
+            with self.lock:
+                isolado = not self.vizinhos
+                if not isolado:
+                    self._perdeu_todos = False
+                pode_pedir = isolado and (
+                    self._perdeu_todos
+                    or agora - self._arranque >= P.ISOLADO_ARRANQUE)
+                normais = [n for n in self.vizinhos if n not in self.emergencia]
+                a_fechar = []
+                if normais:
+                    for n in self.emergencia:
+                        viz = self.vizinhos.get(n)
+                        if (viz is not None and viz.iniciador == self.nome
+                                and not self._link_em_uso(n)):
+                            a_fechar.append(viz)
+            if pode_pedir and agora - self._ultimo_pedido_subst >= P.SUBSTITUTO_PERIODO:
+                self._ultimo_pedido_subst = agora
+                self._pedir_substituto()
+            for viz in a_fechar:
+                self.log.info("link de emergência com %s fechado: há vizinhos originais "
+                              "e nenhum fluxo passa por ele (D58)", viz.nome)
+                try:
+                    viz.enviar(P.mensagem(P.LEAVE, nome=self.nome))
+                except OSError:
+                    pass
+                self._perder_vizinho(viz, "link de emergência fechado")
+
+    def _link_em_uso(self, nome):
+        """Com o lock: algum fluxo usa `nome` como Origem, nova Origem ou Destino?"""
+        return any(r.origem == nome or r.trocar_para == nome or nome in r.destinos
+                   for r in self.rotas.values())
+
+    def _pedir_substituto(self):
+        self.log.warning("isolado (sem vizinhos) -> a pedir um vizinho de substituição "
+                         "ao bootstrapper (D58)")
+        try:
+            resp = P.pedido_resposta(self.ip_bootstrapper, P.PORTA_BOOTSTRAPPER,
+                                     P.mensagem(P.SUBSTITUTO, nome=self.nome))
+        except (OSError, ValueError) as e:
+            self.log.warning("pedido de substituto falhou: %s", e)
+            return
+        if resp is None or resp.get("type") != P.SUBSTITUTO_OK:
+            self.log.warning("resposta inesperada ao pedido de substituto: %s", resp)
+            return
+        for c in resp.get("vizinhos", []):
+            with self.lock:
+                if self.vizinhos:                   # entretanto deixou de estar isolado
+                    return
+            viz = self.ligar(c["nome"], c["ip"], tentativas=1, emergencia=True)
+            if viz is not None:
+                with self.lock:
+                    self.emergencia.add(viz.nome)
+                self.log.info("link de emergência com %s criado (D58)", viz.nome)
+                return
+        self.log.warning("nenhum substituto disponível; nova tentativa em %.0f s",
+                         P.SUBSTITUTO_PERIODO)
 
     # =====================================================================
     # Anúncios (D22, D28, D29, D30, D37)
@@ -592,12 +710,16 @@ class No:
         """
         Com o lock. A Origem de `rota` falhou: passa à melhor reserva (D35).
         Com suspender=True (falta de dados, D36), a candidata antiga fica
-        suspensa 10 s e recebe DESATIVAR (D45). Devolve True se há reserva.
+        suspensa 10 s (D45). Em qualquer caso, se a Origem antiga ainda é
+        vizinha, recebe DESATIVAR (D57), para sair dos seus Destinos.
+        Devolve True se há reserva.
         """
         agora = time.monotonic()
         antiga = rota.origem
         if suspender and antiga in rota.candidatas:
             rota.candidatas[antiga].suspensa_ate = agora + P.SUSPENSAO
+        if antiga is not None and antiga in self.vizinhos:
+            # D57: quem deixa de usar um vizinho como Origem avisa-o sempre
             acoes.append((antiga, P.mensagem(P.DESATIVAR, fluxo=rota.fluxo)))
         if rota.trocar_para is not None:
             # se havia uma troca em curso, a nova Origem passa a ser essa
@@ -645,6 +767,8 @@ class No:
         """
         if self.falha_dados_simulada and remetente is not None:
             return                                  # comando "x": nó "avariado"
+        if P.rtp_pt(rtp) == P.RTP_PT_PING:
+            return self._tratar_ping(fluxo, remetente, rtp)
         seq = P.rtp_seq(rtp)
         agora = time.monotonic()
         acoes = []
@@ -696,6 +820,78 @@ class No:
             self.ao_receber_dados(rota, seq, rtp)
 
     # =====================================================================
+    # Etapa 3: PING de teste de percurso (D51)
+    # =====================================================================
+    def _tratar_ping(self, fluxo, remetente, rtp):
+        """
+        PING = pacote de dados com tipo RTP 96 e conteúdo JSON
+        {"id", "fluxo", "caminho": [[nó, hora_ms], ...]}. Segue as mesmas
+        regras do vídeo (só da Origem, cópia para cada Destino); cada nó
+        acrescenta-se ao caminho com a hora de passagem e escreve no log.
+        """
+        try:
+            info = json.loads(P.rtp_conteudo(rtp).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            self.log.debug("PING mal formado descartado")
+            return
+        agora = time.monotonic()
+        with self.lock:
+            rota = self.rotas.get(fluxo)
+            if rota is None or not rota.ativa():
+                return
+            if remetente is not None:
+                if remetente not in (rota.origem, rota.trocar_para):
+                    return
+                if remetente == rota.origem:
+                    rota.ultimo_pacote = agora
+            if info["id"] in rota.pings_vistos:
+                return                              # cópia repetida (troca D38)
+            rota.pings_vistos.append(info["id"])
+            destinos = [self.vizinhos[d].ip for d in rota.destinos if d in self.vizinhos]
+            nomes_destinos = sorted(rota.destinos)
+            local = rota.sou_cliente
+        info["caminho"].append([self.nome, time.time() * 1000.0])
+        caminho = info["caminho"]
+        desde_servidor = caminho[-1][1] - caminho[0][1]
+        self.log.info("PING %s #%s: de %s, caminho %s (%.2f ms desde o servidor) -> %s",
+                      fluxo, info.get("n", info["id"]), remetente or "—",
+                      ">".join(n for n, _ in caminho), desde_servidor,
+                      ",".join(nomes_destinos) or "—")
+        if destinos:
+            novo = P.rtp_codificar(0, int(time.time() * 1000), json.dumps(info).encode(),
+                                   pt=P.RTP_PT_PING)
+            pacote = P.codificar_dados(fluxo, self.nome, novo)
+            for ip in destinos:
+                try:
+                    self._udp.sendto(pacote, (ip, P.PORTA_DADOS))
+                except OSError as e:
+                    self.log.debug("envio de PING para %s falhou: %s", ip, e)
+        if local:
+            self.ao_receber_ping(fluxo, info)
+
+    def enviar_ping(self, fluxo, ping_id):
+        """Gera um PING para um fluxo de que este nó é fonte (servidor)."""
+        # o id inclui a hora de arranque do servidor: um servidor reiniciado
+        # volta a contar do 1 sem que os nós tomem os PINGs por repetidos
+        info = {"id": "%s-%d" % (getattr(self, "arranque", 0), ping_id), "n": ping_id,
+                "fluxo": fluxo, "caminho": []}
+        rtp = P.rtp_codificar(0, int(time.time() * 1000), json.dumps(info).encode(),
+                              pt=P.RTP_PT_PING)
+        self.reencaminhar(fluxo, None, rtp)
+
+    @staticmethod
+    def texto_ping(fluxo, info):
+        cam = info["caminho"]
+        linhas = ["PING %s #%s recebido: %d saltos, %.2f ms desde o servidor" %
+                  (fluxo, info.get("n", info["id"]), len(cam) - 1, cam[-1][1] - cam[0][1])]
+        anterior = cam[0][1]
+        for nome, t in cam:
+            linhas.append("   %-6s +%7.2f ms   (acumulado %7.2f ms)" %
+                          (nome, t - anterior, t - cam[0][1]))
+            anterior = t
+        return "\n".join(linhas)
+
+    # =====================================================================
     # Manutenção: expiração (D30), falta de dados (D36), trocas pendentes (D38)
     # =====================================================================
     def _ciclo_manutencao(self):
@@ -712,8 +908,12 @@ class No:
                     for nome, c in list(rota.candidatas.items()):
                         if agora - c.ultimo_anuncio > P.ROTA_TIMEOUT:
                             del rota.candidatas[nome]
-                            self.log.info("%s: rota por %s expirou (sem anúncio há %.0fs)",
-                                          fluxo, nome, agora - c.ultimo_anuncio)
+                            # D56: só aparece no ecrã se for a Origem de um fluxo
+                            # ativo; reservas que expiram ficam em DEBUG.
+                            importante = rota.ativa() and rota.origem == nome
+                            self.log.log(logging.INFO if importante else logging.DEBUG,
+                                         "%s: rota por %s expirou (sem anúncio há %.0fs)",
+                                         fluxo, nome, agora - c.ultimo_anuncio)
                             if rota.trocar_para == nome:
                                 rota.trocar_para = None
                             if rota.ativa() and rota.origem == nome:
@@ -803,7 +1003,9 @@ class No:
             for nome in sorted(self.vizinhos):
                 v = self.vizinhos[nome]
                 atraso = "%.2f ms" % v.atraso if v.atraso is not None else "por medir"
-                linhas.append("  %-8s %-15s atraso do link %s" % (nome, v.ip, atraso))
+                linhas.append("  %-8s %-15s atraso do link %s%s" % (
+                    nome, v.ip, atraso,
+                    "   (link de emergência, D58)" if nome in self.emergencia else ""))
             if len(linhas) == 1:
                 linhas.append("  (nenhum)")
         return "\n".join(linhas)
@@ -917,6 +1119,10 @@ class No:
     def ao_receber_dados(self, rota, seq, rtp):
         """Chamada (sem o lock) para cada pacote novo de um fluxo que este nó vê."""
         pass
+
+    def ao_receber_ping(self, fluxo, info):
+        """Chamada quando um PING de um fluxo que este nó vê chega ao fim."""
+        self.log.info(self.texto_ping(fluxo, info))
 
     def ao_erro_fluxo(self, fluxo, motivo):
         """O fluxo que este nó (cliente) pediu ficou indisponível (D34, D44)."""

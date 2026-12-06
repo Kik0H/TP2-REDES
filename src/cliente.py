@@ -20,26 +20,42 @@ Comandos no terminal:
 Na Etapa 2 os dados são pacotes de teste (D42): o cliente conta recebidos,
 perdidos e duplicados e mostra um resumo a cada 5 s. Na Etapa 4 passa a
 mostrar o vídeo.
+
+Retoma automática (D59): se um fluxo que está a ver falha (ATIVAR_ERRO ou
+"deixou de ser anunciado"), o cliente fica "à espera" e, de 1 em 1 s, volta a
+pedi-lo assim que ele reaparecer na lista — até fazerem `parar`.
 """
 
 import time
+from collections import namedtuple
 
 from no import No
 from ott import argumentos_base, configurar_logs, correr
 
 
+# estado de um fluxo que falhou e que o cliente vai retomar (D59)
+Pendente = namedtuple("Pendente", "desde rota recebidos perdidos duplicados ultimo_seq")
+
+
 class Cliente(No):
 
+    TIPO = "cliente"         # enviado no REGISTER (D58b)
     PERIODO_RESUMO = 5.0
+    PERIODO_RETOMA = 1.0     # D59: verifica de 1 em 1 s se o fluxo voltou
 
     def __init__(self, nome, ip_bootstrapper, ver=None, **kw):
         super().__init__(nome, ip_bootstrapper, **kw)
         self.ver_ao_arrancar = ver
         self.a_ver = set()
+        self.ultimo_ping = {}                # fluxo -> resumo do último PING (Etapa 3)
+        self.pendentes = {}                  # fluxo -> Pendente, à espera de retomar (D59)
+        self._rota_de = {}                   # fluxo -> Rota que está a ver (a rota pode
+                                             # ser apagada da tabela quando falha, D59)
 
     def arrancar(self):
         super().arrancar()
         self._thread(self._ciclo_resumo, "resumo")
+        self._thread(self._ciclo_retoma, "retoma")
         if self.ver_ao_arrancar:
             self._thread(self._esperar_e_ver, "ver", self.ver_ao_arrancar)
 
@@ -62,19 +78,71 @@ class Cliente(No):
             return
         ok, motivo = self.pedir_fluxo(fluxo)
         if ok:
+            with self.lock:
+                self.pendentes.pop(fluxo, None)
+                self._rota_de[fluxo] = self.rotas.get(fluxo)
             self.a_ver.add(fluxo)
             self.log.info("a ver %s", fluxo)
         else:
             print("não foi possível ver %s: %s" % (fluxo, motivo), flush=True)
 
     def parar(self, fluxo):
+        with self.lock:
+            if self.pendentes.pop(fluxo, None) is not None:
+                self.log.info("deixou de esperar por %s", fluxo)
         self.a_ver.discard(fluxo)
         self.largar_fluxo(fluxo)
         self.log.info("deixou de ver %s", fluxo)
 
+    def ao_receber_ping(self, fluxo, info):
+        texto = self.texto_ping(fluxo, info)
+        self.log.info(texto)
+        self.ultimo_ping[fluxo] = texto
+
     def ao_erro_fluxo(self, fluxo, motivo):
+        estava_a_ver = fluxo in self.a_ver
         self.a_ver.discard(fluxo)
         self.log.warning("fluxo %s indisponível de momento (%s)", fluxo, motivo)
+        if not estava_a_ver:
+            return
+        # D59: fica à espera e retoma sozinho; guarda as estatísticas para as
+        # continuar depois (a rota pode ser apagada e criada de novo)
+        with self.lock:
+            r = self._rota_de.get(fluxo) or self.rotas.get(fluxo)
+            self.pendentes[fluxo] = Pendente(
+                time.monotonic(), r,
+                r.recebidos if r else 0, r.perdidos if r else 0,
+                r.duplicados if r else 0, r.ultimo_seq if r else None)
+        self.log.info("%s: à espera de que volte; retoma automaticamente (D59)", fluxo)
+
+    def _ciclo_retoma(self):
+        """D59: pede de novo os fluxos à espera, mal reapareçam nos anúncios."""
+        while self.a_correr.is_set():
+            time.sleep(self.PERIODO_RETOMA)
+            with self.lock:
+                fluxos = list(self.pendentes)
+            disponiveis = set(self.fluxos_disponiveis())
+            for fluxo in fluxos:
+                if fluxo not in disponiveis:
+                    continue
+                ok, motivo = self.pedir_fluxo(fluxo)
+                if not ok:
+                    self.log.debug("retoma de %s ainda não foi possível: %s", fluxo, motivo)
+                    continue
+                with self.lock:
+                    p = self.pendentes.pop(fluxo, None)
+                    r = self.rotas.get(fluxo)
+                    if p is not None and r is not None:
+                        if r is not p.rota:          # rota nova: soma o que já tinha
+                            r.recebidos += p.recebidos
+                            r.perdidos += p.perdidos
+                            r.duplicados += p.duplicados
+                        # os pacotes que faltarem até ao 1.º novo contam como perdidos
+                        r.ultimo_seq = p.ultimo_seq
+                    self._rota_de[fluxo] = r
+                self.a_ver.add(fluxo)
+                self.log.info("%s retomado automaticamente após %.0f s (D59)", fluxo,
+                              time.monotonic() - p.desde if p else 0)
 
     # -- estatísticas -------------------------------------------------------------
     def _ciclo_resumo(self):
@@ -83,7 +151,7 @@ class Cliente(No):
             for linha in self._linhas_estatisticas():
                 self.log.info(linha)
 
-    def _linhas_estatisticas(self):
+    def _linhas_estatisticas(self, com_ping=False):
         with self.lock:
             linhas = []
             for fluxo in sorted(self.a_ver):
@@ -94,6 +162,13 @@ class Cliente(No):
                               "descartados, último nº %s" % (
                                   fluxo, r.origem or "—", r.recebidos, r.perdidos,
                                   r.duplicados, r.ultimo_seq))
+                if com_ping and fluxo in self.ultimo_ping:
+                    linhas.append("último " + self.ultimo_ping[fluxo])
+            agora = time.monotonic()
+            for fluxo, p in sorted(self.pendentes.items()):
+                linhas.append("%s: à espera de que volte (há %.0f s; %d recebidos, "
+                              "%d perdidos até à falha) (D59)" % (
+                                  fluxo, agora - p.desde, p.recebidos, p.perdidos))
         return linhas
 
     # -- comandos -----------------------------------------------------------------
@@ -106,7 +181,7 @@ class Cliente(No):
         elif cmd == "parar" and args:
             self.parar(args[0])
         elif cmd == "e":
-            print("\n".join(self._linhas_estatisticas()) or "não está a ver nenhum fluxo",
+            print("\n".join(self._linhas_estatisticas(com_ping=True)) or "não está a ver nenhum fluxo",
                   flush=True)
         else:
             super().comando(cmd, args)

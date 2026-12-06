@@ -38,23 +38,28 @@ REGISTO_TIMEOUT = 15.0      # bootstrapper esquece nós sem renovação há 15 s
 ANUNCIO_PERIODO = 2.0       # D27: cada servidor anuncia a cada 2 s
 ROTA_TIMEOUT = 6.0          # D30: candidata sem anúncio há 6 s -> apagada
 TOLERANCIA_REL = 0.10       # D25: atrasos com < 10% de diferença empatam
-TOLERANCIA_ABS_MS = 1.0     # D43: ... ou com < 1 ms de diferença
+TOLERANCIA_ABS_MS = 2.0     # D43/D55: ... ou com < 2 ms de diferença
 SEGUIDOS_PARA_TROCAR = 3    # D37: só troca se for melhor 3 anúncios seguidos
 VIDEO_TIMEOUT = 1.0         # D36: ~1 s sem dados pela Origem -> falha
 SUSPENSAO = 10.0            # D45: candidata suspensa 10 s após a D36
-ALFA_ATRASO = 0.25          # D39: média móvel exponencial do atraso
+MEDIANA_N = 5               # D55: atraso do link = mediana das últimas 5 medições
 ATRASO_DESCONHECIDO = 1.0   # ms, usado enquanto um link ainda não foi medido
+ISOLADO_ARRANQUE = 15.0     # D58a: no arranque, só pede substituto isolado há 15 s
+SUBSTITUTO_PERIODO = 5.0    # D58: repete o pedido a cada 5 s enquanto isolado
 TAXA_DADOS = 20             # D42: pacotes de teste por segundo, por fluxo
 
 # ---------------------------------------------------------------------------
 # Tipos de mensagem
 # ---------------------------------------------------------------------------
 # Nó <-> Bootstrapper
-REGISTER = "REGISTER"           # nó -> boot  : {"nome"} — registo e refresh (D18)
+REGISTER = "REGISTER"           # nó -> boot  : {"nome", "papel"} — registo e refresh (D18);
+                                #   papel = "servidor" | "intermedio" | "cliente" (D58b)
 REGISTER_OK = "REGISTER_OK"     # boot -> nó  : {"nome", "ip", "vizinhos": [{"nome","ip"}]}
 REGISTER_ERR = "REGISTER_ERR"   # boot -> nó  : {"motivo"}
+SUBSTITUTO = "SUBSTITUTO"       # nó -> boot  : {"nome"} — estou isolado (D58)
+SUBSTITUTO_OK = "SUBSTITUTO_OK" # boot -> nó  : {"vizinhos": [{"nome","ip"}]} por ordem
 # Nó <-> Nó (e nó -> boot no caso de LEAVE)
-HELLO = "HELLO"                 # {"nome", "ip"} — 1.ª mensagem numa ligação nova;
+HELLO = "HELLO"                 # {"nome", "ip", ["emergencia"]} — 1.ª mensagem numa ligação nova;
                                 #   "ip" = IP configurado onde o nó está à escuta
 HEARTBEAT = "HEARTBEAT"         # {"nome", "t", "eco", "espera"} — RTT (D24)
 LEAVE = "LEAVE"                 # {"nome"} — saída limpa (D11)
@@ -134,6 +139,7 @@ def enviar_uma(ip, porta, msg, timeout=5.0):
 # Pacotes de dados (D23, D46) e RTP
 # ---------------------------------------------------------------------------
 RTP_PT_MJPEG = 26
+RTP_PT_PING = 96            # Etapa 3: pacote de teste de percurso (PT dinâmico)
 
 
 def rtp_codificar(seq, timestamp, conteudo, pt=RTP_PT_MJPEG, ssrc=0):
@@ -141,6 +147,10 @@ def rtp_codificar(seq, timestamp, conteudo, pt=RTP_PT_MJPEG, ssrc=0):
     cab = struct.pack("!BBHII", 0x80, pt & 0x7F, seq & 0xFFFF,
                       timestamp & 0xFFFFFFFF, ssrc & 0xFFFFFFFF)
     return cab + conteudo
+
+
+def rtp_pt(rtp):
+    return rtp[1] & 0x7F
 
 
 def rtp_seq(rtp):

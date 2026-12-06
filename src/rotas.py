@@ -13,6 +13,7 @@ de quando escolher/trocar está em no.py.
 """
 
 import time
+from collections import deque
 
 import protocolo as P
 
@@ -56,6 +57,7 @@ class Rota:
         self.recebidos = 0
         self.perdidos = 0
         self.duplicados = 0
+        self.pings_vistos = deque(maxlen=64)   # ids de PING já reencaminhados (Etapa 3)
 
     def ativa(self):
         return self.estado == "ativa"

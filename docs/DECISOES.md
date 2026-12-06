@@ -542,7 +542,7 @@ Formato de cada entrada: **contexto → decisão → porquê → alternativas re
 - **Alternativas rejeitadas:** break-before-make — mais simples, mas perde os
   frames enviados enquanto a nova rota ainda não começou a transmitir.
 
-### D39 · Suavização do atraso: média móvel exponencial com α = 0,25
+### D39 · Suavização do atraso: média móvel exponencial com α = 0,25 *(substituída pela D55: mediana de 5)*
 - **Data:** 2026-11-17
 - **Decisão:** O atraso de cada link é atualizado a cada medição de RTT (uma
   por heartbeat, a cada 2 s) por
@@ -602,7 +602,7 @@ Formato de cada entrada: **contexto → decisão → porquê → alternativas re
   reencaminhamento ficariam todos para a Etapa 4, sem forma de testar as
   falhas na Etapa 2.
 
-### D43 · Empate no atraso: diferença < 10% **ou** < 1 ms (complementa a D25)
+### D43 · Empate no atraso: diferença < 10% **ou** < 1 ms (complementa a D25) *(mínimo alterado para 2 ms pela D55)*
 - **Data:** 2026-11-17
 - **Decisão:** Dois atrasos empatam se a diferença for menor do que 10% do
   menor (D25) **ou** menor do que 1 ms.
@@ -679,6 +679,367 @@ Formato de cada entrada: **contexto → decisão → porquê → alternativas re
     temporizadores dos nós de baixo.
   - (O escalonamento pode juntar-se mais tarde se houver trocas
     desnecessárias em topologias com muitas reservas.)
+
+### D48 · Cenário 2 no CORE (1 servidor) e variante com reservas nos clientes
+- **Data:** 2026-11-24
+- **Topologia underlay (CORE):** n1 (servidor, 10.0.3.20) e bootstrapper
+  (10.0.4.20) no router n4; n4–n3; n3 ligado aos routers n7 e n8; **link
+  n7–n8**; cliente n5 (10.0.2.20) no n7 e cliente n6 (10.0.5.20) no n8.
+  Ficheiro do CORE: a guardar em `topologias/`.
+- **Mapeamento overlay → underlay** (nós intermédios nos routers, como na D20;
+  IP de cada router = interface virada para o servidor):
+
+  | Nó overlay | Papel | Máquina | IP |
+  |---|---|---|---|
+  | O1 | Servidor | n1 | 10.0.3.20 |
+  | O2 | Intermédio (centro) | router n3 | 10.0.0.2 |
+  | O3 | Intermédio (cima) | router n7 | 10.0.7.1 |
+  | O4 | Intermédio (baixo) | router n8 | 10.0.8.2 |
+  | O5 | Cliente 1 | n5 | 10.0.2.20 |
+  | O6 | Cliente 2 | n6 | 10.0.5.20 |
+
+- **`cenario2.json` (igual à figura do enunciado):** O1–O2, O2–O3, O2–O4,
+  **O3–O4**, O3–O5, O4–O6. O link n7–n8 dá um caminho alternativo real: se o
+  link n3–n7 cair, O3 continua a receber via O4.
+- **`cenario2-reservas.json` (variante proposta pelo Claude, aceite pelo
+  grupo):** igual, mas cada cliente é vizinho de O3 **e** O4 (a ligação
+  overlay O5–O4 passa fisicamente por n7–n8; nenhum cabo novo). Serve para
+  demonstrar a falha de um **nó** com tráfego (pergunta do professor): com a
+  figura original, cada cliente só tem um vizinho e não tem reserva se esse
+  nó cair (D47).
+- **2.º servidor:** o requisito "pelo menos 2 servidores com 2 fluxos" (pág. 3)
+  não aparece nos cenários de teste do enunciado (todos com 1 servidor). O
+  professor confirmou a 2026-11-28 que **é obrigatório na entrega final**;
+  falta decidir em que cenário do CORE se demonstra.
+
+### D49 · Limitação aceite: estimativa do atraso (RTT/2) com rotas IP assimétricas
+- **Data:** 2026-11-24
+- **Observação (teste no CORE, cenário 2):** com 100 ms de atraso no link
+  n3–n7, o O3 passou corretamente a receber pelo O4 (51 ms contra 101 ms),
+  mas o atraso estimado da ligação overlay O3–O4 subiu para ~50 ms, apesar de
+  o cabo n7–n8 não ter atraso. No O4, a rota pelo O3 passou a 151 ms.
+- **Causa:** os nós do overlay correm nos routers (D20) e o IP de cada um é o
+  da interface virada para o servidor (D48): O3 = 10.0.7.1 (cabo n3–n7) e
+  O4 = 10.0.8.2 (cabo n3–n8). O OSPF encaminha para **redes**, não para nós:
+  para chegar à rede 10.0.8.0/24 o n7 tem dois caminhos com o mesmo custo
+  (pelo n8 ou pelo n3), e o mesmo para o n8 até 10.0.7.0/24. Resultado: um
+  dos sentidos entre O3 e O4 vai direto (n7↔n8, ~0 ms) e o outro passa pelo
+  n3 e pelo link com 100 ms. O RTT medido (~100 ms) está certo, mas o atraso
+  do link é calculado como RTT/2 (D24), que pressupõe ida e volta iguais —
+  aqui dá 50 ms para um link que tem ~0 ms num sentido e ~100 ms no outro.
+- **Decisão:** manter o código como está e **documentar a limitação no
+  relatório**.
+- **Consequência:** a estimativa pode fazer uma rota alternativa parecer pior
+  (ou melhor) do que é, levando a uma rota não ótima; nunca causa perda do
+  fluxo. Neste teste a escolha foi a correta.
+- **Para o relatório:**
+  - Ligação overlay ≠ ligação física: o caminho de uma ligação virtual é
+    decidido pelo encaminhamento IP da underlay, e pode ser assimétrico.
+  - O problema resulta de correr os nós do overlay em routers com várias
+    interfaces (simplificação permitida pelos docentes, D20). Com nós em PCs
+    de uma só interface (como o enunciado aconselha) a rede de cada nó só tem
+    uma saída e as rotas tendem a ser simétricas.
+  - Alternativas consideradas e não adotadas: nós intermédios em PCs (mais
+    trabalho no CORE); medir o atraso num só sentido com timestamps (reabriria
+    a D24 — exigiria relógios sincronizados numa rede real).
+  - Verificação possível no CORE: `ip route get 10.0.8.2` no n7 e
+    `ip route get 10.0.7.1` no n8 (o "via" indica por que router sai).
+  - Capturas: tabelas do O3 e do O4 do teste de 2026-11-24.
+
+### D50 · 2.º servidor em todos os cenários e cenário 3 a partir da figura 1
+- **Data:** 2026-12-06
+- **Contexto:** o professor confirmou (2026-11-28) que a entrega final tem de
+  ter 2 servidores com 2 fluxos cada. Os cenários do enunciado só têm 1.
+- **Decisão:**
+  - **Cenário 1:** S2 num PC novo (n7-S2, 10.0.5.20) ligado ao router n4,
+    vizinho de O2 no overlay (simétrico ao S1). Nó overlay O5.
+  - **Cenário 2:** S2 num PC novo (n9-S2, 10.0.9.20) ligado ao router n8,
+    vizinho de O4. Nó overlay O7. Do lado oposto ao S1: as árvores dos dois
+    servidores seguem em sentidos diferentes (o S2 chega ao C1 pelo link
+    n7–n8).
+  - **Cenário 3:** underlay e overlay da figura 1 do enunciado (O1–O11, com os
+    nós intermédios nos routers n10, n9, n2, n1 e n7, como na figura e na D20);
+    S2 no PC n20 (O12), ligado ao overlay pelo O6 (n1), do lado oposto ao S1
+    (n16); bootstrapper no PC n24.
+  - S1 disponibiliza `movie.Mjpeg` e `outro.Mjpeg`; S2 `clip.Mjpeg` e
+    `video2.Mjpeg`.
+  - IP de cada nó overlay num router: interface no 1.º salto do caminho mais
+    curto até ao S1 (critério das D20/D48; empate → vizinho de nome menor).
+- **Ficheiros:** `topologias/cenario{1,2,3}.xml` (CORE, gerados a partir do
+  formato do `cenario1.xml` do grupo) e `.json` (bootstrapper). Comandos e
+  testes em [CENARIOS.md](CENARIOS.md).
+- **Alternativas rejeitadas:** S2 ao lado do S1 (n4 no cenário 2; n25 no
+  cenário 3) — partilhariam quase os mesmos caminhos; S2 no n21 (cenário 3);
+  nós intermédios do cenário 3 em PCs (mais realista e evitaria a D49, mas
+  afasta-se da figura).
+
+## Etapa 3 — Teste dos percursos no overlay
+
+### D51 · PING de teste de percurso: plano de dados, a pedido, caminho + tempo por salto
+- **Data:** 2026-12-06
+- **Decisão:**
+  - **Transporte:** o PING é um pacote de dados (UDP, formato D23/D46) com
+    **tipo RTP 96** e conteúdo JSON `{"id", "n", "fluxo", "caminho"}`. Segue
+    exatamente as mesmas regras do vídeo: só é aceite da Origem (ou da nova
+    Origem numa troca), e cada nó envia uma cópia a cada Destino do fluxo.
+  - **Quando:** a pedido, com o comando `p [fluxo]` no terminal do servidor
+    (sem argumento: todos os fluxos ativos desse servidor).
+  - **Registo:** cada nó acrescenta ao `caminho` o seu nome e a hora de
+    passagem, e escreve uma linha no log (de quem veio, caminho até ali,
+    tempo desde o servidor, para quem segue). O cliente mostra o caminho
+    completo com o atraso de cada salto e o acumulado; o último PING aparece
+    também no comando `e` (não no resumo periódico de 5 s — corrigido a
+    2026-12-06, porque repetia o mesmo PING e parecia que chegavam vários).
+- **Porquê:** testa o percurso **real** do vídeo (o mesmo código de
+  reencaminhamento, remetente e Destinos), não só a tabela; a pedido dá um
+  resultado por teste, sem encher os logs; os tempos por salto permitem
+  comparar o atraso observado com a métrica das tabelas no relatório.
+- **Nota sobre os tempos:** usam a hora de cada nó; no CORE todos os nós
+  partilham o relógio da VM, por isso são fiáveis **para teste**. A métrica
+  das rotas continua a não depender de relógios sincronizados (D24).
+- **Pormenores:** o id do PING inclui a hora de arranque do servidor (um
+  servidor reiniciado volta a contar do 1 sem que os nós tomem os PINGs por
+  repetidos); cada nó guarda os últimos 64 ids por fluxo para descartar
+  cópias repetidas (ex.: durante uma troca sem corte); o PING não conta para
+  os nºs de sequência do vídeo, mas conta como "dados recebidos da Origem"
+  para a D36.
+- **Alternativas rejeitadas:** PING pelo controlo (TCP) — não se perderia,
+  mas não testaria o reencaminhamento UDP; periódico — encheria os logs; só
+  o caminho (sem tempos) — pouco útil para o relatório; resposta PONG ao
+  servidor — mais uma mensagem e um caminho de volta a definir.
+
+### D52 · Script para arrancar todos os nós de um cenário (`src/arrancar.py`)
+- **Data:** 2026-12-06
+- **Decisão:** na VM, com a emulação a correr, `sudo -E python3 arrancar.py
+  <1|2|2r|3>` abre **uma janela de terminal por nó** com o programa certo já
+  a correr, pela ordem bootstrapper → servidores → intermédios → clientes.
+  Usa o `vcmd` do CORE (`vcmd -c /tmp/pycore.<sessão>/<nó> -- <comando>`).
+  Os clientes arrancam sem `--ver` (escolhe-se o fluxo com `ver`).
+- **Porquê:** o cenário 3 tem 13 programas para arrancar; o script evita
+  fazê-lo um a um e mantém os comandos interativos (`t`, `v`, `ver`, `p`, …)
+  em cada janela.
+- **Alternativas rejeitadas:** arranque em segundo plano com logs em
+  ficheiros (perde os comandos interativos); arranque manual.
+
+### D53 · Registo inicial com novas tentativas (até 30 s)
+- **Data:** 2026-12-06
+- **Problema:** no primeiro teste do `arrancar.py` no cenário 3, os servidores
+  (os primeiros a arrancar depois do bootstrapper) falharam com `Network is
+  unreachable`: logo após o ▶ o CORE ainda está a configurar as rotas (rotas
+  por omissão dos PCs, convergência do OSPF).
+- **Decisão:** se o registo inicial no bootstrapper falhar por um erro de rede,
+  o nó tenta de novo a cada 2 s, durante até 30 s, antes de desistir. Uma
+  recusa do bootstrapper (`REGISTER_ERR`, ex.: nome inexistente) não é
+  repetida.
+- **Porquê:** funciona tanto com o script como no arranque manual, sem
+  depender de quanto tempo a rede demora a ficar pronta.
+- **Alternativas rejeitadas:** o script esperar pela rede (só resolvia no
+  arranque pelo script); esperar ~30 s à mão depois do ▶.
+- **Captura:** [`d53-servidor-network-unreachable.png`](capturas/cenario3/d53-servidor-network-unreachable.png)
+  (S1 a falhar no arranque, antes da D53).
+
+### D54 · Nomes das máquinas no CORE = nomes no overlay
+- **Data:** 2026-12-06 · *(sugestão do professor, para simplificar)*
+- **Decisão:** cada máquina que faz parte do overlay tem no CORE o nome do seu
+  nó no overlay, e os nós do overlay passam a ter nomes por papel: servidores
+  **S1, S2**; clientes **C1…C5**; intermédios **O2, O3, O5, O6, O7**
+  (numeração da figura 1). As máquinas fora do overlay (routers e switches
+  sem programa, PCs livres, bootstrapper) mantêm o nome `nX`. Os fluxos
+  passam a chamar-se `S1/movie.Mjpeg`, etc.
+- **Correspondência com a figura 1 (cenário 3):** S1 = O1 (n16), C1 = O4
+  (n23), C2 = O8 (n22), C3 = O9 (n19), C4 = O10 (n18), C5 = O11 (n17),
+  S2 = O12 (n20); O2 = n10, O3 = n9, O5 = n2, O6 = n1, O7 = n7.
+- **Porquê:** a mesma designação no CORE, nos comandos, nos logs e no
+  relatório; distingue-se logo o que é overlay do que é só underlay.
+- **Alternativas rejeitadas:** todos com o nome O da figura (O1…O12) — menos
+  legível (não se vê o papel de cada nó).
+- **Nota:** substitui os nomes usados nas D19, D20, D48 e D50 (ex.: no
+  cenário 2, O1→S1, O5→C1, O6→C2, O7→S2).
+
+### D55 · Filtro de picos no atraso (mediana de 5) e mínimo de empate de 2 ms (altera D39 e D43)
+- **Data:** 2026-12-06
+- **Problema (teste no CORE, cenário 3, links sem atraso configurado):** o O5
+  trocou de Origem 6 vezes em ~3 min entre O3, O6 e O7 (ex.: "O6 1,9 ms
+  contra O3 11,3 ms", e minutos depois o contrário). Os atrasos medidos
+  (1–11 ms) eram quase só ruído — tempo de resposta dos programas Python, com
+  13 processos e as janelas de log na mesma VM — e variavam vários ms entre
+  medições. Os clientes não perderam pacotes (troca sem corte, D38), mas havia
+  `ATIVAR`/`DESATIVAR` desnecessários.
+- **Decisão:**
+  - O atraso de cada link passa a ser a **mediana das últimas 5 medições** de
+    RTT/2 (janela de ~10 s, com um heartbeat a cada 2 s), em vez da média
+    móvel exponencial da D39. Um pico isolado não altera o valor.
+  - O mínimo absoluto de empate passa de **1 ms para 2 ms** (D43). Os **10%**
+    (D25, sugeridos pelo professor) mantêm-se.
+- **Porquê:** a mediana elimina os picos de medição (que a média exponencial
+  propagava durante várias medições) e o mínimo de 2 ms cobre a variação
+  normal do tempo de processamento; mudanças reais de atraso (links com
+  atraso configurado, congestão persistente) continuam a ser detetadas, em
+  ~3 medições (metade da janela).
+- **Verificação:** teste unitário — medições de RTT 2; 2,2; **40**; 2,1; 1,9
+  → atraso do link mantém-se ~1,05 ms (o pico de 40 ms é ignorado).
+- **Alternativas rejeitadas:** só subir o mínimo para 5 ms (picos de 10 ms
+  continuariam a causar trocas); exigir 5 anúncios seguidos na D37 (mudanças
+  reais demorariam ~10 s); deixar como está (só documentar).
+- **Confirmado no CORE (2026-12-06, teste 3.2b):** com o cenário 3 a correr
+  ~8 min sem mexer (15:46–15:54), o O5 e o O6 **não trocaram de Origem
+  nenhuma vez** (antes da D55: 6 trocas em ~3 min no O5). Os 5 clientes
+  continuaram com 0 perdidos.
+- **Capturas:** antes — [`d55-antes-O5-trocas-de-origem.png`](capturas/cenario3/d55-antes-O5-trocas-de-origem.png);
+  depois — [`3.2b-logs-O5-O6-sem-trocas.png`](capturas/cenario3/3.2b-logs-O5-O6-sem-trocas.png).
+
+### D56 · Expiração de rotas de reserva só aparece no log em modo detalhado
+- **Data:** 2026-12-06
+- **Problema (teste 3.2b, cenário 3):** o log do O5 repetia
+  `S2/clip.Mjpeg: rota por O3 expirou` dezenas de vezes. Era uma candidata de
+  reserva para fluxos que ninguém estava a ver: o O3 recebe o anúncio do S2
+  pelo O2 e pelo O5 e só o reenvia ao O5 quando a 1.ª cópia vem pelo O2 (D29),
+  por isso a candidata aparece e expira. Inofensivo, mas enchia o log e
+  escondia os eventos importantes.
+- **Decisão:** a mensagem de expiração só aparece no ecrã quando a rota que
+  expirou é a **Origem de um fluxo ativo**. As restantes expirações passam a
+  nível DEBUG (só visíveis com o modo detalhado). Só muda o log: o
+  comportamento (D30 — remover a candidata, tratar a falha da Origem) é igual.
+- **Continuam a aparecer:** expiração da Origem de um fluxo ativo e a falha
+  que se segue; `fluxo X deixou de estar disponível` (nenhuma rota para o
+  fluxo); vizinho perdido (heartbeats); trocas de Origem; `ATIVAR_ERRO`.
+- **Alternativas rejeitadas:** deixar como está (log cheio); nunca mostrar
+  expirações (perdia-se informação útil nos testes de falha).
+
+### D57 · Quem deixa de usar um vizinho como Origem avisa-o sempre (`DESATIVAR`) (complementa D30, D35, D45)
+- **Data:** 2026-12-06
+- **Problema (teste 3.4, cenário 3, 50 ms no link O2–O3):** o O3 ficou preso
+  na Origem O2 (50,7 ms) apesar de ter uma rota pelo O5 com 1,6 ms. Sequência:
+  1. com o atraso, a 1.ª cópia de cada anúncio do S1 chega ao O3 pelo O5
+     (`S1>O2>O7>O5`); o O3 não a pode reenviar ao O5 (está no caminho) e a
+     cópia lenta pelo O2 chega depois e é pior, por isso não é reenviada
+     (D29) → o O5 deixa de receber anúncios "via O3" (correto);
+  2. a rota do O5 "via O3" expira (D30) e o O5 passa à reserva O7 (D35) —
+     mas, nesse caminho do código, **não avisava a Origem antiga**: só o
+     fazia numa troca normal (D38) ou por falta de dados (D45), porque a
+     expiração tinha sido pensada para "o vizinho morreu / o servidor saiu";
+  3. o O3 continuava com o O5 nos Destinos: enviava-lhe cópias inúteis e,
+     pela regra contra ciclos (nunca receber de quem se alimenta), não podia
+     escolher o O5 como Origem.
+- **Decisão:** sempre que um nó deixa de usar um vizinho como Origem, **por
+  qualquer motivo** (rota expirou, falta de dados, `ATIVAR_ERRO`, troca),
+  envia-lhe `DESATIVAR`, se ele ainda for vizinho. Quem recebe `DESATIVAR`
+  tira o remetente dos Destinos (e poda, D33, se ficar sem Destinos).
+- **Porquê:** a lista de Destinos só muda por mensagens (`ATIVAR` /
+  `DESATIVAR`); um nó não vê a tabela dos vizinhos. Regra simples e
+  coerente: "quem deixa de receber, avisa". Se o vizinho já não existe
+  (perdido por heartbeats/TCP) não se envia nada.
+- **Verificação:** teste unitário — Origem O3 expira com O3 ainda vizinho →
+  `DESATIVAR` ao O3 + `ATIVAR` à reserva O7; com O3 já perdido → só
+  `ATIVAR` ao O7. **Confirmado no CORE** (teste 3.4 repetido, 2026-12-06):
+  o O3 trocou para o O5, o O5 passou a ter o O3 nos Destinos e o PING do C1
+  passou a `S1>O2>O7>O5>O3>C1`.
+- **Alternativas rejeitadas:** rede de segurança no plano de dados (quem
+  recebe dados de quem não é a sua Origem responde `DESATIVAR`, máx. 1/s) —
+  mais código e só apanha o problema depois de acontecer; as duas juntas.
+
+### D58 · Fail-safe: nó isolado pede um vizinho de substituição ao bootstrapper
+- **Data:** 2026-12-06
+- **Contexto:** no teste 3.6, a queda do O6 deixou o S2 (e o C3) sem nenhum
+  vizinho no overlay, embora a rede IP continuasse a funcionar (só morreu o
+  programa; o router n1 continuou a encaminhar). Segundo um colega, um
+  professor referiu que "fail-safes" deste tipo valorizam o trabalho.
+- **Decisão:**
+  - **Mecanismo:** um nó que fica isolado pede ao bootstrapper um vizinho de
+    substituição e liga-se a ele (`HELLO`) — "link de emergência".
+  - **Quando:** só quando fica com **0 vizinhos**; repete a cada ~5 s
+    enquanto continuar isolado.
+  - **Quem o bootstrapper sugere:** os **vizinhos dos vizinhos** configurados
+    do nó, que estejam vivos e não sejam clientes (para o S2: O5 ou O7, os
+    vizinhos do O6); se não houver, qualquer intermédio vivo.
+  - **Fim do link de emergência:** quando o vizinho original volta, as rotas
+    por ele reaparecem e as trocas normais (D37/D38) mudam os fluxos se for
+    melhor; o link de emergência **fecha quando já nenhum fluxo o usa** (sem
+    cortes).
+- **Porquê:** o overlay recompõe-se sozinho quando ainda há caminho IP;
+  aproveita o que já existe (o bootstrapper conhece a topologia e quem está
+  vivo; os nós aceitam `HELLO` de qualquer nó; o refresh, D21, religa os
+  vizinhos originais quando voltam). Escolher os vizinhos do vizinho perdido
+  mantém o desvio perto do caminho original; fechar só sem fluxos é coerente
+  com a troca sem corte (D38).
+- **Limite:** não resolve isolamento físico (router ou link IP em baixo) —
+  aí não há caminho nenhum.
+- **Alternativas rejeitadas:** não fazer nada (só documentar); só dar mais
+  vizinhos na configuração (não é um mecanismo); substituto sem bootstrapper
+  (cada nó aprender os vizinhos dos vizinhos — mais complexo); pedir quando
+  fica com < 2 vizinhos (os clientes têm 1 vizinho por desenho e a topologia
+  deixava de ser a configurada); sugerir qualquer nó vivo ou o mais próximo
+  por medição; fechar o link logo (possível corte) ou nunca o fechar.
+- **D58a · Arranque:** quem perde o último vizinho pede logo; no arranque,
+  só pede se continuar isolado ao fim de **15 s** (dá tempo a que os
+  vizinhos configurados arranquem e sejam ligados pelo refresh). Rejeitado:
+  nunca pedir no arranque (um nó que arranca com o vizinho em baixo ficaria
+  isolado para sempre); pedir sempre logo (links de emergência inúteis em
+  cada arranque).
+- **D58b · Quem é cliente:** cada nó diz o seu papel no `REGISTER` (campo
+  `papel`: `servidor`/`intermedio`/`cliente`). Rejeitado: campo no JSON
+  (mudar 6 ficheiros e o gerador); pelo nome (frágil).
+- **Implementação:** mensagens `SUBSTITUTO` / `SUBSTITUTO_OK` (nó ↔
+  bootstrapper); `HELLO` com `emergencia: true`; thread `failsafe` no nó
+  (verifica a cada 0,5 s). Detalhes a rever: as sugestões vêm por ordem
+  (intermédios antes de servidores, depois por nome) e o nó liga-se à 1.ª
+  que responder; só o nó que abriu o link de emergência o fecha.
+- **Verificação (local, 127.0.0.x, topologia S2–O6–{O5,O7}, C4–O5):**
+  - *Perda:* O6 sai (`LEAVE`) → no mesmo segundo o S2 pede substituto, o
+    bootstrapper sugere `[O5, O7]` (vizinhos dos vizinhos) e o S2 liga-se
+    ao O5; ~1 s depois o `S2/clip` volta a ser conhecido no O5 e no C4.
+    Quando o O6 volta e nenhum fluxo usa o link, o S2 fecha-o.
+  - *Arranque:* S2 arranca com o O6 em baixo → pede substituto ao fim de
+    exatamente 15 s → link com o O5; o C4 vê o `S2/clip` por ele. O O6
+    volta: o link **mantém-se** enquanto o fluxo o usa (no O5, via S2 com 1
+    salto é melhor do que via O6 com 2); depois de `parar` no C4, a poda
+    deixa o link sem fluxos e o S2 fecha-o.
+  - *Nota:* na perda, o C4 recebeu `ATIVAR_ERRO` (sem rota) ~1 s **antes**
+    de o fluxo voltar pelo link de emergência e, como hoje o cliente
+    desiste do fluxo, foi preciso fazer `ver` outra vez → reforça a questão
+    em aberto "cliente retoma sozinho".
+  - **Confirmado no CORE** (cenário 3, testes 3.7 e 3.7b, 2026-12-06): S2 e
+    C3 criaram links de emergência com o O5 no mesmo segundo da queda do O6;
+    o link do S2 manteve-se enquanto o C4 via o `S2/clip` e fechou depois do
+    `parar`.
+
+### D59 · O cliente retoma sozinho um fluxo depois de uma falha (complementa D34, D58)
+- **Data:** 2026-12-06
+- **Problema (testes 3.5 e 3.7):** quando um fluxo que o cliente está a ver
+  falha (`ATIVAR_ERRO` ou "deixou de ser anunciado"), o cliente desistia e
+  era preciso fazer `ver` outra vez, mesmo que a rede se reparasse ~1 s
+  depois (D58). No 3.7 o C4 recuperou sozinho (o seu vizinho O5 reparou a
+  rota por cima, D44/D47) mas o C3 não (ficou isolado e desistiu antes de
+  o link de emergência existir).
+- **Decisão:**
+  - **Duração:** o cliente fica "à espera" do fluxo **até fazerem
+    `parar`** (sem limite de tempo); de 1 em 1 s verifica se o fluxo voltou
+    à lista (`l`) e, se voltou, pede-o de novo; se falhar, continua à
+    espera.
+  - **Erros:** **todos** (no protocolo todos significam "agora não há
+    caminho" e são temporários).
+  - **Ecrã:** linha `<fluxo>: à espera de que volte (há N s; …)` no resumo
+    de 5 s e no `e`, e aviso `<fluxo> retomado automaticamente após N s
+    (D59)`.
+- **Porquê:** é o comportamento esperado de um serviço de streaming; fecha a
+  "história" do fail-safe (a rede repara-se e os clientes continuam a ver
+  sem fazer nada); custo baixo (só o `cliente.py`, sem mudar o protocolo);
+  tentar não custa nada (verificação local, só envia `ATIVAR` quando o
+  fluxo é anunciado).
+- **Implementação (a rever):** as estatísticas continuam depois da retoma
+  (se a rota foi apagada e criada de novo, somam-se as anteriores) e os
+  pacotes que faltaram durante a falha contam como **perdidos** (salto no
+  nº de sequência entre o último pacote antes da falha e o 1.º depois).
+- **Verificação (local, 127.0.0.x, S1–O5–{O6,O7}, C3 só ligado ao O6):** O6
+  sai → C3 `indisponível de momento` → `à espera de que volte` → link de
+  emergência com o O5 (D58) → `retomado automaticamente após 1 s` →
+  continua a contar (119 recebidos antes da falha, depois 178, 256…) com
+  **23 perdidos** (~1,2 s de falha a 20 pacotes/s). **Confirmado no CORE**
+  (teste 3.7c, 2026-12-06): C3 retomou após 2 s (50 perdidos) e C4 após 3 s
+  (60 perdidos), sem nenhum comando.
+- **Alternativas rejeitadas:** desistir ao fim de 60 s (limite arbitrário);
+  só retomar com alguns erros (os outros também são temporários); não
+  mostrar nada enquanto espera.
 
 ## Cenários de teste
 
@@ -835,6 +1196,45 @@ Confirmar ou alterar:
 - O bootstrapper só regista no log os refreshes com `-v` (para não encher
   o ecrã de 5 em 5 s).
 
+## Testes realizados (Etapas 2 e 3, CORE — cenário 3, D50/D54) — 2026-12-06
+
+Arranque com `arrancar.py 3`. Servidores S1 (`movie`, `outro`) e S2 (`clip`,
+`video2`); links sem atraso nem perdas configurados.
+Capturas de ecrã em [`docs/capturas/cenario3/`](capturas/cenario3/) (ligadas em cada teste).
+
+| Teste | Resultado |
+|---|---|
+| Arranque (13 nós com o `arrancar.py`) | Todos os nós arrancaram; os 4 fluxos dos 2 servidores aparecem em todos os clientes ✔. (1.ª tentativa: os servidores falharam com `Network is unreachable` por a rede do CORE ainda não estar pronta → D53) |
+| 3.1 (1.ª execução, antes da D55) · Árvore do S1 com 5 clientes (`ver S1/movie.Mjpeg` em C1–C5, `p` no S1) | Todos a receber, **0 perdidos, 0 duplicados** ✔. PING #1 recebido nos 5 clientes ✔:<br>C1: `S1>O2>O3>C1` (3 saltos, 8,85 ms)<br>C2: `S1>O2>O7>C2` (3 saltos, 9,40 ms)<br>C3: `S1>O2>O7>O6>C3` (4 saltos, 13,81 ms)<br>C4: `S1>O2>O7>O5>C4` (4 saltos, 12,28 ms)<br>C5: `S1>O2>O7>O5>C5` (4 saltos, 8,24 ms)<br>Árvore: O2 replica para O3 e O7; O7 para C2, O6 e O5; O5 para C4 e C5; O6 para C3. O primeiro troço (S1>O2) é comum a todos (+0,71 ms no mesmo PING) — uma só cópia. |
+| Nota 3.1 | C4/C5 foram por O7 e não por O3 (empate em saltos: 4); decidiu o atraso medido. Os atrasos por salto (1–8 ms) são quase só tempo de processamento, porque os links não têm atraso configurado. |
+| Observação: trocas de Origem no O5 | Com as regras D37/D39/D43, o O5 trocou de Origem 6 vezes em ~3 min (O3 ↔ O6 ↔ O7) por causa do ruído das medições de atraso; **0 pacotes perdidos** nos clientes (troca sem corte). Também normal: a candidata do O5 "por O3" para os fluxos do S2 aparece e expira, porque o O3 só lhe reenvia o anúncio quando a 1.ª cópia não veio pelo próprio O5 (D29). → corrigido pela **D55** (a confirmar). 📷 [`d55-antes-O5-trocas-de-origem.png`](capturas/cenario3/d55-antes-O5-trocas-de-origem.png) |
+| **3.1 (repetido com a D55, 15:46)** · `ver S1/movie.Mjpeg` em C1–C5, `p` no S1, `e` nos clientes | Todos a receber, **0 perdidos, 0 duplicados** nos 5 clientes ✔ (C1 2656, C2 2874, C3 1335, C4 2286, C5 2703 pacotes no `e`). PING #1 recebido nos 5 ✔:<br>C1: `S1>O2>O3>C1` (3 saltos, 4,22 ms)<br>C2: `S1>O2>O7>C2` (3 saltos, 8,49 ms)<br>C3: `S1>O2>O7>O6>C3` (4 saltos, 10,56 ms)<br>C4: `S1>O2>O3>O5>C4` (4 saltos, 10,06 ms)<br>C5: `S1>O2>O3>O5>C5` (4 saltos, 7,00 ms)<br>Árvore: S1 → O2; O2 replica para O3 e O7; O3 para C1 e O5; O5 para C4 e C5; O7 para C2 e O6; O6 para C3. Os saltos comuns têm o mesmo tempo em todos os clientes (S1>O2 +0,84 ms em todos; O2>O3 +1,39 ms em C1/C4/C5; O2>O7 +3,30 ms em C2/C3) — é o mesmo pacote, copiado só onde os caminhos se separam ✔.<br>📷 [`3.1-C1-ping.png`](capturas/cenario3/3.1-C1-ping.png), [`3.1-C2-C3-C4-C5-ping.png`](capturas/cenario3/3.1-C2-C3-C4-C5-ping.png) |
+| Nota 3.1 (repetido) | Desta vez C4/C5 foram por **O3** (na 1.ª execução foram por O7): os dois caminhos têm 4 saltos e atrasos medidos parecidos, por isso a escolha depende das medições no momento — o que se vê é o ruído de atraso que a D55 trata. Continua a aparecer no log do O5 `S2/clip.Mjpeg: rota por O3 expirou (sem anúncio há 6s)` (e o mesmo para `video2`): é a candidata "por O3" para os fluxos do S2, que só existe enquanto o O3 não recebe a 1.ª cópia do anúncio pelo próprio O5 (D29); não afeta nenhum fluxo ativo. A estabilidade (sem trocas de Origem) é verificada no teste 3.2b. |
+| **3.2 · Replicação (tabelas `t`, ~16:05)** em S1, O2, O3, O5, O6, O7 | Tabelas coerentes com a árvore do 3.1 ✔:<br>S1: `S1/movie` FONTE, **Destinos: O2** (uma só cópia sai do servidor)<br>O2: Origem S1 → Destinos **O3, O7** (1.º ponto de replicação)<br>O3: Origem O2 → Destinos **C1, O5**<br>O7: Origem O2 → Destinos **C2, O6**<br>O5: Origem O3 → Destinos **C4, C5**<br>O6: Origem O7 → Destinos **C3**<br>Todos os nós com ~23 000 pacotes recebidos, **0 perdidos, 0 duplicados**. Os fluxos que ninguém pediu (`S1/outro`, `S2/clip`, `S2/video2`) estão **inativos** em todos os nós (só há anúncios, não há dados — estratégia 1). Cada rota tem reservas (ex.: O6 tem O5 como reserva para o S1; O3 tem O5).<br>📷 [`3.2-tabelas-O2-O3-O5-O7.png`](capturas/cenario3/3.2-tabelas-O2-O3-O5-O7.png), [`3.2-tabelas-O6-S1.png`](capturas/cenario3/3.2-tabelas-O6-S1.png) |
+| Nota 3.2 · histerese a funcionar | No O5, a candidata via **O7** tem atraso menor (0,62 ms) do que a Origem via **O3** (0,87 ms), com os mesmos 3 saltos. A diferença (0,25 ms) está abaixo do mínimo de 2 ms (D43/D55) → **empate, mantém a Origem atual** — é este o comportamento que evita as trocas por ruído. Os atrasos por link medidos pelos heartbeats (~0,4–0,9 ms) são menores do que os tempos por salto do PING (1–5 ms), porque o PING inclui o processamento do pacote de dados em cada nó. |
+| Observação 3.2 | O mesmo fenómeno da observação 3.2b aparece noutros nós: no O3 `S1/movie: rota por O5 expirou` (o O5 só reenvia o anúncio do S1 ao O3 quando a 1.ª cópia lhe chega pelo O7), no O7 `S2/...: rota por O2 expirou` e `S1/...: rota por O6 expirou`. Nenhuma destas é a Origem → com a **D56** deixam de aparecer no ecrã. |
+| **3.2b · Estabilidade com a D55** (tudo a correr ~8 min sem mexer, 15:46–15:54; logs do O5 e O6) | **Nenhuma troca de Origem** ✔: o O6 escolheu O7 às 15:46:17 (pedido do C3) e o O5 escolheu O3 (pedidos do C4/C5) e não houve nenhuma `troca sem corte iniciada` até ao fim. Antes da D55 o O5 tinha trocado 6 vezes em ~3 min → **D55 confirmada**.<br>📷 [`3.2b-logs-O5-O6-sem-trocas.png`](capturas/cenario3/3.2b-logs-O5-O6-sem-trocas.png) (depois) vs [`d55-antes-O5-trocas-de-origem.png`](capturas/cenario3/d55-antes-O5-trocas-de-origem.png) (antes) |
+| Observação 3.2b | O log do O5 repete `S2/clip.Mjpeg` / `S2/video2.Mjpeg: rota por O3 expirou (sem anúncio há 6s)` (~14 vezes cada em 8 min). É a candidata de reserva "por O3" para os fluxos do S2 (que nenhum cliente está a ver): o O3 recebe o anúncio do S2 por dois lados (O2 e O5) e só o reenvia ao O5 quando a 1.ª cópia chega pelo O2 (D29); como a corrida entre as duas cópias varia, a candidata aparece e expira. Não afeta fluxos ativos — só enche o log. → **D56**: estas expirações deixam de aparecer no ecrã. |
+| **3.3 · Dois servidores ao mesmo tempo** (C4 já a ver `S1/movie`; `ver S2/clip.Mjpeg` no C4 às 16:15:41, `p` no S2) | ✔ O `ATIVAR` percorreu o caminho todo no mesmo segundo (16:15:41): C4 → O5 → O6 → S2 (o `S2/clip` estava inativo em todos os nós, por isso não parou antes do servidor).<br>PING no C4: `S2>O6>O5>C4` (3 saltos, 6,07 ms) — **não passa pelo O2** ✔.<br>O C4 recebe **dois fluxos de servidores diferentes** ao mesmo tempo: `S1/movie` via O5 e `S2/clip` via O5 (594 recebidos, **0 perdidos, 0 duplicados**).<br>Árvores cruzadas, uma por fluxo:<br>O5: `S1/movie` Origem **O3** → C4, C5 · `S2/clip` Origem **O6** → C4<br>O6: `S1/movie` Origem **O7** → C3 · `S2/clip` Origem **S2** → O5<br>S2: `S2/clip` FONTE → Destinos O6 (uma cópia); `S2/video2` continua inativo.<br>Escolha no O5 para o `S2/clip`: via O6 (0,77 ms, 2 saltos) vs via O7 (0,92 ms, 3 saltos) → atrasos empatam (< 2 ms) → decidem os saltos → O6 ✔. O `S1/movie` continuou sem perdas (O5 e O6 com 0 perdidos).<br>📷 [`3.3-C4-dois-fluxos-ping.png`](capturas/cenario3/3.3-C4-dois-fluxos-ping.png), [`3.3-tabelas-O5-O6.png`](capturas/cenario3/3.3-tabelas-O5-O6.png), [`3.3-S2-ativar-tabela.png`](capturas/cenario3/3.3-S2-ativar-tabela.png) |
+| **3.4 · Atraso de 50 ms no link O2–O3** (1.ª tentativa, ~16:30) | ✘ **Bug encontrado.** O `v` do O3 mostra o atraso certo (O2: **50,46 ms**) e a tabela tem uma alternativa muito melhor (via O5: 1,59 ms contra 50,68 ms), mas o O3 **não troca** e fica com a Origem O2. O O5, por sua vez, já mudou sozinho para o O7 (Origem O7, 1 pacote perdido) e já nem tem candidata "via O3"; mas o O3 continua a ter o O5 nos **Destinos** (`C1,O5`).<br>Causa: (1) com o atraso, a 1.ª cópia do anúncio do S1 chega ao O3 pelo O5 (caminho rápido) e o O3 não a reenvia ao O5 (o caminho já tem o O5, D29) → a rota do O5 "via O3" expira (D30) → o O5 passa à reserva O7 (D35), **sem enviar `DESATIVAR` ao O3** (na expiração a Origem antiga não é avisada); (2) o O3 continua com o O5 como Destino e, para evitar ciclos, nunca escolhe um Destino como Origem → fica preso no link lento e continua a enviar dados ao O5, que os descarta. A métrica (D55) não é a causa: 1,59 vs 50,68 ms está muito acima dos 10%/2 ms. → corrigido pela **D57** (a repetir).<br>📷 [`3.4-bug-O5-v-t.png`](capturas/cenario3/3.4-bug-O5-v-t.png), [`3.4-bug-O3-v-t-preso-em-O2.png`](capturas/cenario3/3.4-bug-O3-v-t-preso-em-O2.png) |
+| Observação · arranque (código novo, 2.ª execução) | Logo após o `arrancar.py`, o `v` do O5 mostrava **16 ms** no link O5–O7 (no 3.2 eram 0,48 ms); minutos depois baixou para **1,27 ms**. Efeito do arranque: os 13 programas arrancam ao mesmo tempo na mesma VM (CPU ocupado, janelas a abrir, OSPF do CORE a convergir), as primeiras medições de RTT saem altas e a mediana de 5 (D55) só as "esquece" depois de ~3 medições normais. Consequência: um fluxo pedido logo no arranque pode escolher mal a Origem (o O5 escolheu O7 com o O3 melhor); a troca normal (D37/D38) corrige. → esperar ~30–40 s depois do arranque antes de pedir fluxos.<br>📷 [`arranque-O5-v-link-O7-inflacionado.png`](capturas/cenario3/arranque-O5-v-link-O7-inflacionado.png) |
+| **3.4 (repetido com a D57, ~17:08)** · Delay no link O2–O3 | ✔ **O O3 desviou-se do link lento.** `v` do O3: O2 a **97,94 ms** (link com atraso), O5 a 0,35 ms.<br>O3: `S1/movie` **Origem O5** (1,89 ms, 4 saltos) em vez de O2 (98,49 ms), Destinos **C1** (o O5 já não está nos Destinos — D57), 0 perdidos.<br>O5: `S1/movie` Origem O7, Destinos **C4, C5, O3** (o O3 agora recebe do O5); 1 perdido (troca O3 → O7 por expiração no início do teste, D35). `S2/clip` continua Origem O6 → C4, 0 perdidos.<br>PING no C1: `S1>O2>O7>O5>O3>C1` (5 saltos, 18,92 ms) — **o link O2–O3 deixou de ser usado** ✔ (antes: `S1>O2>O3>C1`, 3 saltos).<br>Na tabela do O5 deixa de existir a rota `S1/movie` "via O3": o O3 é vizinho (está no `v`), mas o seu caminho para o S1 passa pelo próprio O5, por isso não lho anuncia (D29).<br>Nota: o PING tem tempos por salto altos (ex.: +8,87 ms no O3) mas os heartbeats medem 0,2–0,5 ms nesses links: a diferença é tempo de processamento dos nós (Python, 13 processos e janelas na mesma VM, fila do socket UDP com o vídeo), não atraso da rede.<br>📷 [`3.4-O3-v-t-origem-O5.png`](capturas/cenario3/3.4-O3-v-t-origem-O5.png), [`3.4-O5-v-t-destino-O3.png`](capturas/cenario3/3.4-O5-v-t-destino-O3.png), [`3.4-C1-ping-desvio.png`](capturas/cenario3/3.4-C1-ping-desvio.png) |
+| **3.4b · Delay reposto a 0** (~17:15) | ✔ **Tudo voltou ao caminho direto.** O3: Origem **O2** (1,41 ms, 2 saltos) contra O5 (2,07 ms, 4 saltos) — atrasos empatam (< 2 ms), decidem os saltos → volta ao O2 (troca sem corte, D37/D38), Destinos C1.<br>O5: o O3 **saiu dos Destinos** (C4, C5) — o O3 enviou `DESATIVAR` ao trocar — e a rota `S1/movie` "via O3" **reapareceu** (1,43 ms, 3 saltos), porque a 1.ª cópia do anúncio volta a chegar ao O3 pelo O2. O O5 mantém a Origem O7 (1,52 ms, 3 saltos): empate com o O3 → mantém a atual (D43/D55). 2 duplicados descartados (pacotes que chegaram pelas duas Origens durante uma troca sem corte, D38).<br>PING #2 no C1: `S1>O2>O3>C1` (3 saltos, 10,46 ms) ✔.<br>**O C1 passou pelas duas trocas do O3 (O2 → O5 → O2) com 0 perdidos** (15 858 recebidos).<br>📷 [`3.4-reposto-O3-t-volta-O2.png`](capturas/cenario3/3.4-reposto-O3-t-volta-O2.png), [`3.4-reposto-O5-t.png`](capturas/cenario3/3.4-reposto-O5-t.png), [`3.4-reposto-C1-ping.png`](capturas/cenario3/3.4-reposto-C1-ping.png) |
+| **3.5 · Falha do O7** (Ctrl+C no O7 às 17:20:43) | O6 ✔: recebeu o `LEAVE` do O7 e reagiu **no mesmo segundo**: `vizinho O7 perdido (LEAVE)` → `Origem O7 falhou (vizinho perdido: LEAVE) -> reserva O5 (D35)` → `Origem O7 -> O5 (reserva); Destinos ['C3']`. Tabela: `S1/movie` Origem **O5** (caminho `S1>O2>O3>O5`, 4 saltos), Destinos C3, **0 perdidos, 0 duplicados** (22 736 recebidos). `S2/clip` não foi afetado (Origem S2 → O5).<br>(Ctrl+C envia `LEAVE`, por isso a deteção é imediata; sem `LEAVE` seria pelos heartbeats, até 6 s.)<br>C3 ✔: continuou a receber sem interrupção — **0 perdidos, 0 duplicados** (25 431 recebidos). PING #3 no C3: `S1>O2>O3>O5>O6>C3` (5 saltos, 13,93 ms) — o caminho novo contorna o O7 e mostra que o O5 também passou a receber do **O3** (a sua Origem também era o O7).<br>C2 ✔ (esperado, D47): o O7 era o seu único vizinho → `Origem O7 falhou … e não há reserva -> à espera de um anúncio (D35)`, os 4 fluxos `deixaram de estar disponíveis` e o cliente avisa `fluxo S1/movie.Mjpeg indisponível de momento`; `e` → `não está a ver nenhum fluxo`.<br>📷 [`3.5-O6-falha-O7-reserva-O5.png`](capturas/cenario3/3.5-O6-falha-O7-reserva-O5.png), [`3.5-C3-continua-C2-sem-fluxo.png`](capturas/cenario3/3.5-C3-continua-C2-sem-fluxo.png) |
+| Observação 3.5 | Depois do erro, o C2 **tira o fluxo da lista do que está a ver**: quando o O7 voltar, o C2 não retoma sozinho — é preciso escrever `ver S1/movie.Mjpeg` outra vez. Comportamento atual; retomar automaticamente seria uma decisão nova (ver Questões em aberto). |
+| **3.5b · O7 volta** (`python3 ott.py O7 10.0.19.21` na janela do O7) | ✔ Em segundos o C2 voltou a ver os 4 fluxos no `l` (`S1/movie`, `S1/outro`, `S2/clip`, `S2/video2`). Depois de `ver S1/movie.Mjpeg`: 345 recebidos, **0 perdidos**; PING #4 `S1>O2>O7>C2` (3 saltos, 9,85 ms).<br>📷 [`3.5-C2-O7-voltou.png`](capturas/cenario3/3.5-C2-O7-voltou.png) |
+| **3.6 · Falha do O6, que isola o S2** (Ctrl+C no O6 às ~17:29:39) | ✔ **C3** (só tinha o O6): às 17:29:39 os 4 fluxos `deixaram de estar disponíveis`, `S1/movie indisponível de momento`; `e` → `não está a ver nenhum fluxo`.<br>✔ **C4**: às 17:29:43 os fluxos do S2 deixaram de estar disponíveis e chegou `ATIVAR_ERRO S2/clip.Mjpeg de O5: fluxo deixou de ser anunciado`; o `l` mostra só `S1/movie` e `S1/outro`. O `S1/movie` **continuou a chegar** pelo O5 (PING #4 `S1>O2>O3>O5>C4`); o 1 perdido já vinha do 3.5 (troca O7 → O3 no O5).<br>✔ **O5**: a tabela já não tem os fluxos do S2; `S1/movie` com Origem O3 → C4, C5 (O7 1,18 ms vs O3 1,30 ms: empate, mantém a atual).<br>✔ **O6 volta**: em ~10 s o `l` do C4 volta a mostrar os 4 fluxos.<br>Nota: o C4 só soube ~4 s depois do C3. O C3 perdeu o único vizinho (imediato), mas o O5 ainda tinha uma rota de reserva para o S2 "via O7" (caminho `S2>O6>O7`, aprendida antes da falha); como o S2 deixou de anunciar, essa rota só desaparece quando expira (6 s sem anúncio, D30), e só então o fluxo é dado como indisponível. Dentro do previsto (≤ 6 s).<br>📷 [`3.6-C4-S2-indisponivel.png`](capturas/cenario3/3.6-C4-S2-indisponivel.png), [`3.6-C3-sem-fluxos.png`](capturas/cenario3/3.6-C3-sem-fluxos.png), [`3.6-O5-t-sem-S2.png`](capturas/cenario3/3.6-O5-t-sem-S2.png), [`3.6-C4-l-O6-voltou.png`](capturas/cenario3/3.6-C4-l-O6-voltou.png) |
+| **3.7 · Fail-safe (D58): falha do O6 com o código novo** (C3 a ver `S1/movie`, C4 a ver `S2/clip`; Ctrl+C no O6 às 17:52:31) | ✔ **S2 e C3 ficaram isolados e pediram substituto no mesmo segundo**: `isolado (sem vizinhos) -> a pedir um vizinho de substituição` → `HELLO enviado a O5` → `link de emergência com O5 criado (D58)` (17:52:31). Às 17:52:32 os fluxos já eram conhecidos de novo (o C3 voltou a ver os 4 fluxos; o S2 voltou a ver os do S1) e o S2 recebeu `ATIVAR S2/clip de O5 -> ok`.<br>✔ **C4 nem teve de pedir de novo**: só notou um buraco de ~1 s (`1,1 s sem dados de O5, mas sem reserva -> mantém a Origem (D47)`, **26 perdidos**) e continuou. PING `S2>O5>C4` (2 saltos, 2,17 ms) — pelo link de emergência.<br>✔ **C3** teve de fazer `ver` outra vez (ver nota) e depois recebe pelo O5: PING `S1>O2>O3>O5>C3` (4 saltos, 12,53 ms), 0 perdidos.<br>Nota — porque é que o C4 retomou sozinho e o C3 não: o C3 perdeu o **seu único vizinho**, por isso, no próprio C3, todas as rotas desapareceram (`deixou de estar disponível`) e o cliente desistiu do fluxo antes de o link de emergência existir. O vizinho do C4 (O5) **sobreviveu** e reparou a rota por cima: perdeu a Origem O6, tentou as reservas (D44) e, ~1 s depois, ativou o fluxo pelo novo vizinho S2 (link de emergência); o C4 não recebeu nenhum `ATIVAR_ERRO`, só uma pausa nos dados, e a D47 manteve-lhe a Origem.<br>(Também visível: o S2 arrancou com `bootstrapper inalcançável (timed out); nova tentativa em 2 s` → D53 a funcionar.)<br>📷 [`3.7-S2-C3-pedem-substituto.png`](capturas/cenario3/3.7-S2-C3-pedem-substituto.png), [`3.7-C3-C4-ping-pelo-link-emergencia.png`](capturas/cenario3/3.7-C3-C4-ping-pelo-link-emergencia.png), [`3.7-C4-retoma-sozinho-26-perdidos.png`](capturas/cenario3/3.7-C4-retoma-sozinho-26-perdidos.png) |
+| **3.7b · O6 volta e o link de emergência fecha** | ✔ Com o O6 de volta, o `v` do S2 mostra os dois vizinhos: `O6` e `O5 (link de emergência, D58)` — o link **manteve-se** porque o `S2/clip` do C4 passava por ele. Depois de `parar S2/clip.Mjpeg` no C4 (18:04:05): `DESATIVAR S2/clip.Mjpeg de O5` → `sem Destinos -> deixa de enviar` → `link de emergência com O5 fechado: há vizinhos originais e nenhum fluxo passa por ele` → o S2 fica só com o O6 (topologia configurada).<br>📷 [`3.7-S2-link-emergencia-fecha.png`](capturas/cenario3/3.7-S2-link-emergencia-fecha.png) |
+| **3.7c · Retoma automática (D59)** — repetição do 3.7 com o código novo, sem escrever nada nos clientes (Ctrl+C no O6 às 18:28:18) | ✔ **C3** (isolado): `indisponível de momento` → `link de emergência com O5 criado (D58)` → `à espera de que volte` → 18:28:20 fluxos conhecidos de novo via O5 → **`S1/movie.Mjpeg retomado automaticamente após 2 s (D59)`**; continua a contar (2383 → 3084 recebidos), **50 perdidos** (~2,5 s de falha).<br>✔ **C4**: desta vez o O5 respondeu `ATIVAR_ERRO … sem rota para o fluxo` (no 3.7 o O5 tinha reparado a rota antes de o erro chegar — depende da corrida entre a falha e o link de emergência do S2) → `à espera de que volte` → 18:28:20 `S2/clip` conhecido via O5 → **`retomado automaticamente após 3 s (D59)`**; **60 perdidos** (~3 s).<br>Os dois clientes recuperaram **sem nenhum comando**, qualquer que fosse a ordem dos acontecimentos. O tempo de recuperação (2–3 s) é: link de emergência (imediato) + até 2 s pelo próximo anúncio do servidor (D27) + até 1 s pela verificação da retoma (D59).<br>📷 [`3.7c-C3-C4-retoma-automatica-D59.png`](capturas/cenario3/3.7c-C3-C4-retoma-automatica-D59.png) |
+
+## Testes realizados (Etapa 2, CORE — cenário 2, D48)
+
+| Teste | Resultado |
+|---|---|
+| 1 · Árvore de distribuição (`cenario2.json`, clientes O5 e O6 a ver `O1/movie.Mjpeg`) | O2 (router n3): Origem O1, **Destinos O3 e O4** — é o n3 que replica ✔. O3: Origem O2, Destinos O5, reserva via O4 (3 saltos) ✔. O4: Origem O2, Destinos O6, reserva via O3 ✔. O pedido do O6 (via O4) **parou no O2**, já ativo (D32) ✔. `O1/outro.Mjpeg` conhecido mas inativo ✔. 0 pacotes perdidos ✔ (2026-11-24) |
+| 5 · Atraso de 100 ms no link n3–n7 | O O3 trocou para a rota pelo O4 (51 ms contra 101 ms) ✔. O O4 não foi afetado na sua rota (via O2, 0,6 ms) ✔. **Limitação observada:** o atraso estimado da ligação O3–O4 subiu para ~50 ms por causa de uma rota IP assimétrica entre os IPs dos routers → ver D49 |
+
 ## Testes realizados (Etapa 2, local com 127.0.0.x)
 
 Topologia `topologias/etapa2-local.json`: servidores S1 (`movie.Mjpeg`,
@@ -879,10 +1279,21 @@ Topologia `topologias/etapa2-local.json`: servidores S1 (`movie.Mjpeg`,
 
 ## Questões em aberto
 
+- [x] **Cliente sem fluxo depois de uma falha (testes 3.5, 3.7):** resolvido
+      pela **D59** (o cliente retoma sozinho).
 - [ ] **Testar a Etapa 2 no CORE**: topologia com caminhos alternativos
       (Cenário 2) e um 2.º servidor com 2 fluxos; testes com atrasos e perdas
       configurados nos links (para ver as rotas seguirem o menor atraso).
 - [ ] Rever os "Detalhes de implementação da Etapa 2".
+- [ ] **2 servidores com 2 fluxos cada — obrigatório na entrega final.**
+      O professor confirmou (2026-11-28) que a solução final tem de estar
+      implementada e demonstrada com 2 servidores, como diz o requisito da
+      pág. 3 (apesar de os cenários de teste do enunciado terem 1 servidor).
+      O protocolo já suporta vários servidores (D23, D28; testado localmente
+      com S1 e S2). Cenários com 2 servidores criados (D50). **Testado no CORE
+      no cenário 3 (2026-12-06, teste 3.3)**: S1 e S2 ao mesmo tempo, com
+      árvores cruzadas e um cliente (C4) a receber fluxos dos dois. Falta
+      repetir nos cenários 1 e 2.
 
 - [x] **Pergunta do professor (2026-11-03) — falha de um nó com tráfego:**
       respondida pelas D35 (quem assume), D36 (deteção), D37 (regresso) e
