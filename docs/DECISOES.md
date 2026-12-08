@@ -331,6 +331,8 @@ Formato de cada entrada: **contexto → decisão → porquê → alternativas re
   medição); sem tolerância, a rota trocaria por diferenças de décimas de
   milissegundo e o critério dos saltos nunca seria usado. Uma tolerância
   relativa adapta-se tanto a links rápidos como lentos.
+- **Origem do valor:** os 10% foram sugeridos pelo docente (confirmado pelo
+  grupo em 2026-12-08).
 - **Alternativas rejeitadas:** tolerância absoluta de 1 ms (demasiado grande
   para links muito rápidos, irrelevante para links lentos); sem tolerância
   (trocas por ruído).
@@ -1543,7 +1545,7 @@ Topologia `topologias/etapa2-local.json`: servidores S1 (`movie.Mjpeg`,
   permite que uma ligação de overlay sobreviva ao corte do cabo cujo IP usa.
 - **Atraso de reprodução adaptativo** (D62): ajustar o tamanho do buffer ao
   jitter medido, em vez de 5 imagens fixas.
-
+ 
 ## Questões em aberto
 
 - [x] **Plano de testes finais (combinado em 2026-12-06):** os testes dos

@@ -1,0 +1,30 @@
+graph G {
+graph [bgcolor=transparent, pad=0.05];
+node [fontname="TeX Gyre Termes", fontsize=11, margin=0.02, penwidth=0.8];
+edge [penwidth=0.9, color="#333333"];
+S1 [shape=box, style="filled,rounded", fillcolor="#2f4b7c", fontcolor=white, width=0.38, height=0.28, pos="0.000000,1.500000!"];
+O2 [shape=circle, style=filled, fillcolor="#d9e2f0", fixedsize=true, width=0.36, pos="0.825000,1.500000!"];
+O3 [shape=circle, style=filled, fillcolor="#d9e2f0", fixedsize=true, width=0.36, pos="1.650000,2.250000!"];
+O7 [shape=circle, style=filled, fillcolor="#d9e2f0", fixedsize=true, width=0.36, pos="1.650000,0.750000!"];
+C1 [shape=box, style=filled, fillcolor="#f4f4f4", width=0.36, height=0.28, pos="2.475000,2.775000!"];
+C2 [shape=box, style=filled, fillcolor="#f4f4f4", width=0.36, height=0.28, pos="1.650000,0.037500!"];
+O5 [shape=circle, style=filled, fillcolor="#d9e2f0", fixedsize=true, width=0.36, pos="2.475000,1.500000!"];
+O6 [shape=circle, style=filled, fillcolor="#d9e2f0", fixedsize=true, width=0.36, pos="3.300000,0.750000!"];
+C4 [shape=box, style=filled, fillcolor="#f4f4f4", width=0.36, height=0.28, pos="3.375000,2.137500!"];
+C5 [shape=box, style=filled, fillcolor="#f4f4f4", width=0.36, height=0.28, pos="3.375000,1.650000!"];
+C3 [shape=box, style=filled, fillcolor="#f4f4f4", width=0.36, height=0.28, pos="4.125000,1.125000!"];
+S2 [shape=box, style="filled,rounded", fillcolor="#2f4b7c", fontcolor=white, width=0.38, height=0.28, pos="4.125000,0.375000!"];
+S1 -- O2;
+O2 -- O3;
+O2 -- O7;
+O3 -- C1;
+O3 -- O5;
+O5 -- O6;
+O5 -- O7;
+O5 -- C4;
+O5 -- C5;
+O6 -- O7;
+O6 -- C3;
+O7 -- C2;
+O6 -- S2;
+}

@@ -1,0 +1,56 @@
+kurose:
+  type: book
+  title: "Computer Networking: A Top-Down Approach"
+  author: ["Kurose, James F.", "Ross, Keith W."]
+  edition: 9
+  publisher: Pearson
+  date: 2025
+
+progex:
+  type: web
+  title: "Exemplos de programação do livro (adaptados pela equipa docente de ESR)"
+  organization: "Universidade do Minho"
+  url: https://www.di.uminho.pt/~flavio/ESR/ProgEx.zip
+  date: 2026
+
+nagle:
+  type: report
+  title: "Congestion Control in IP/TCP Internetworks"
+  author: "Nagle, J."
+  serial-number: RFC 896
+  publisher: IETF
+  date: 1984
+
+rfc1122:
+  type: report
+  title: "Requirements for Internet Hosts — Communication Layers"
+  author: "Braden, R."
+  serial-number: RFC 1122
+  publisher: IETF
+  date: 1989
+
+cap2:
+  type: report
+  title: "Chapter 2: Application Layer"
+  author: ["Kurose, James F.", "Ross, Keith W."]
+  publisher: "Diapositivos das aulas teóricas de ESR (adaptados pela equipa docente), Universidade do Minho"
+  date: 2026
+
+mc:
+  type: report
+  title: "Multicast: Introduction to Group Communications in TCP/IP Networks"
+  publisher: "Diapositivos das aulas teóricas de ESR, Universidade do Minho"
+  date: 2026
+
+cap9:
+  type: report
+  title: "Chapter 9: Multimedia Networking"
+  author: ["Kurose, James F.", "Ross, Keith W."]
+  publisher: "Diapositivos das aulas teóricas de ESR (adaptados pela equipa docente), Universidade do Minho"
+  date: 2026
+
+sip:
+  type: report
+  title: "Signaling and Transport Protocols: SIP, RTP, SCTP, QUIC"
+  publisher: "Diapositivos das aulas teóricas de ESR, Universidade do Minho"
+  date: 2026

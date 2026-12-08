@@ -1,0 +1,6 @@
+graph G {
+  graph [rankdir=LR, nodesep=0.25, ranksep=0.35, pad=0.05, bgcolor=transparent];
+  node [fontname="TeX Gyre Termes", fontsize=11, width=0.38, height=0.3, margin=0.02, penwidth=0.8];
+  edge [penwidth=0.9, color="#333333"];
+node [shape=box, style="filled,rounded", fillcolor="#2f4b7c", fontcolor=white]; S1; S2; node [shape=circle, style=filled, fillcolor="#d9e2f0", fontcolor=black, fixedsize=true, width=0.36]; O2; O3; O4; node [shape=box, style=filled, fillcolor="#f4f4f4", fontcolor=black, fixedsize=false]; C1; C2; S1--O2; O2--O3; O2--O4; O3--O4; O3--C1; O4--C2; S2--O4; O3--C2 [style=dashed, color="#999999"]; O4--C1 [style=dashed, color="#999999"]; {rank=same; O3; O4}
+}

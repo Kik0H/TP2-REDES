@@ -51,15 +51,18 @@ Exemplos:
 {"type": "HEARTBEAT", "nome": "C", "t": 81234.5, "eco": 90112.8, "espera": 3.1}
 ```
 
-### Medição do atraso de cada link (D24, D39)
+### Medição do atraso de cada link (D24, D55, D67)
 
 ```
  A                                   B
   |--- HEARTBEAT {t: tA} ------------>|   B guarda tA e a hora a que o recebeu
   |<-- HEARTBEAT {t: tB, eco: tA, ----|
   |              espera: w}           |   A: RTT = agora − tA − w   (só o relógio de A)
-  atraso(A,B) = 0,75·atraso + 0,25·(RTT/2)
+  atraso(A,B) = mediana das últimas 5 medições de RTT/2   (D55)
 ```
+
+As ligações de controlo usam `TCP_NODELAY` (sem algoritmo de Nagle), para os
+heartbeats não ficarem retidos à espera do ACK da mensagem anterior (D67).
 
 ### Anúncio e inundação (D22, D29, D30)
 
@@ -73,9 +76,9 @@ O servidor envia o anúncio a todos os vizinhos a cada 2 s. Cada nó que o receb
 
 Uma candidata sem novo anúncio há 6 s é apagada (D30).
 
-### Comparação de rotas (D24–D26, D43)
+### Comparação de rotas (D24–D26, D43, D55)
 
-1. atraso — ganha o menor; diferenças < 10% **ou** < 1 ms contam como empate;
+1. atraso — ganha o menor; diferenças < 10% **ou** < 2 ms contam como empate;
 2. nº de saltos — ganha o menor;
 3. desempate — mantém a Origem atual; sem Origem, ganha o vizinho de nome menor.
 
