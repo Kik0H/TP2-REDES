@@ -5,7 +5,7 @@ Uso:
     python3 cliente.py <nome> <ip_bootstrapper> [--ver <fluxo>] [-v]
 
 Exemplo:
-    python3 cliente.py O3 10.0.4.20 --ver O1/movie.Mjpeg
+    python3 cliente.py C1 10.0.4.20 --ver S1/movie.Mjpeg
 
 O cliente recebe os anúncios como qualquer nó: a sua tabela de rotas é a
 lista de fluxos disponíveis (D34). Só pede fluxos dessa lista.
@@ -17,9 +17,8 @@ Comandos no terminal:
     e               estatísticas dos fluxos que está a ver
     t, v, h         tabela de rotas, vizinhos, ajuda (D41)
 
-Na Etapa 2 os dados são pacotes de teste (D42): o cliente conta recebidos,
-perdidos e duplicados e mostra um resumo a cada 5 s. Na Etapa 4 passa a
-mostrar o vídeo.
+O cliente conta, por fluxo, os pacotes recebidos, perdidos e duplicados (`e`).
+(Na Etapa 2 os dados eram pacotes de teste, D42; desde a D65 são sempre vídeo.)
 
 Etapa 4: cada fluxo que está a ver abre uma janela com o vídeo (D63), mostrado
 a ritmo fixo a partir de um buffer de 5 imagens (D62). Fechar a janela é o

@@ -10,7 +10,7 @@ seu nó no overlay — servidores `S1`, `S2`; clientes `C1`…; intermédios `O2
 `O3`… (numeração da figura 1). As restantes (routers/switches sem programa,
 PCs livres, bootstrapper) mantêm o nome `nX`. Os fluxos chamam-se
 `S1/movie.Mjpeg`, `S1/outro.Mjpeg`, `S2/clip.Mjpeg` e `S2/video2.Mjpeg` (na
-Etapa 4 estes ficheiros de vídeo têm de existir em `src/`).
+Etapa 4 estes ficheiros de vídeo têm de existir em `videos/`, D64).
 
 | Cenário | CORE | Bootstrapper |
 |---|---|---|
@@ -178,10 +178,12 @@ Livres: n21, n25 (podem servir para mais clientes, acrescentando-os ao JSON).
 3. **Falha de um intermédio com reserva:** Ctrl+C na janela do O7. O O6
    recebia `S1/movie` pelo O7 (S1 → O2 → O7 → O6, 3 saltos) e passa à reserva
    pelo O5 (4 saltos); o C3 continua a receber (`p` mostra o caminho novo). O
-   C2 só tinha o O7 → sem fluxo (D47).
-4. **Falha de um intermédio sem reserva a jusante:** Ctrl+C no O6. O C3 só
-   tinha o O6 → sem fluxo (D47); o S2 deixa de estar ligado ao overlay → os
-   fluxos do S2 desaparecem das listas.
+   C2 só tinha o O7 → fica isolado, pede um vizinho de substituição ao
+   bootstrapper (link de emergência, D58) e retoma o fluxo sozinho (D59).
+4. **Falha de um intermédio sem reserva a jusante:** Ctrl+C no O6. O C3 e o
+   S2 só tinham o O6 → ficam isolados e criam links de emergência com o O5
+   (D58); o C3 e o C4 retomam sozinhos em 2–3 s (D59, teste
+   3.7c).
 5. **Atraso:** 50 ms no link n9–n10 (O3–O2) → o O3 e o O5 podem trocar de
    rota (pelo O7); confirmar com `t`, `v` e `p`.
 6. **Falha de link na underlay:** loss 100% no link n5–n9. O OSPF recalcula as

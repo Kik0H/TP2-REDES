@@ -38,3 +38,6 @@ build/
 
 # ===== Cópia local para enviar para a VM do CORE =====
 vm/
+
+# ===== PASTA ENTREGA =====
+entrega/

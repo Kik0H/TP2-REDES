@@ -8,7 +8,7 @@ Cada <video> é um ficheiro MJPEG (formato do ProgEx); se o caminho dado não
 existir, procura-o em ../videos/ (D64).
 
 Exemplo:
-    python3 servidor.py O1 10.0.4.20 movie.Mjpeg outro.Mjpeg
+    python3 servidor.py S1 10.0.4.20 movie.Mjpeg outro.Mjpeg
 
 Cada vídeo é um fluxo, identificado por "<nome>/<video>" (D23).
   * A cada 2 s anuncia todos os seus fluxos num só anúncio (D22, D27, D28),

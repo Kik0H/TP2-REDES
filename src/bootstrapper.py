@@ -38,7 +38,7 @@ log = logging.getLogger("BOOT")
 class Bootstrapper:
 
     def __init__(self, topologia, ip_escuta=""):
-        self.topologia = topologia          # nome -> {"ip", "vizinhos"} {O2: {"1123", "O1,O3"}}
+        self.topologia = topologia          # nome -> {"ip": ..., "vizinhos": [...]}
         self.ip_escuta = ip_escuta        
         self.ativos = {}                    # nome -> hora do último REGISTER
         self.tipos = {}                     # nome -> "servidor"/"intermedio"/"cliente" (D58b)

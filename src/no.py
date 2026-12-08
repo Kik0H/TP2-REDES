@@ -9,14 +9,20 @@ Etapa 1 — vizinhança:
   * saída limpa com LEAVE (D11).
 
 Etapa 2 — rotas e dados:
-  * atraso de cada link medido pelos heartbeats, suavizado (D24, D39);
+  * atraso de cada link medido pelos heartbeats, filtrado pela mediana das
+    últimas 5 medições (D24, D55);
   * receção e reencaminhamento dos anúncios dos servidores (D22, D28, D29);
   * tabela de rotas com candidatas por vizinho e expiração (D30, D40);
   * ativação / desativação / poda / erros (D31–D34, D44);
-  * reencaminhamento dos pacotes de dados pelas rotas (D23, D42, D46);
+  * reencaminhamento dos pacotes de dados pelas rotas (D23, D46, D65);
   * falhas: reserva local, deteção por falta de dados, suspensão (D35, D36, D45);
   * troca para rotas melhores com histerese e sem corte (D37, D38);
-  * comandos no terminal: t (tabela), v (vizinhos), h (ajuda) (D41).
+  * quem deixa de usar um vizinho como Origem avisa-o sempre com DESATIVAR (D57);
+  * fail-safe: um nó isolado pede um vizinho de substituição ao bootstrapper
+    e abre um link de emergência (D58);
+  * ligações de controlo sem o algoritmo de Nagle (TCP_NODELAY, D67);
+  * comandos no terminal: t (tabela), v (vizinhos), x (falha simulada nos
+    dados), h (ajuda) (D41).
 
 Os papéis (servidor, cliente) são subclasses que reescrevem os "hooks":
     ao_receber(viz, msg), ao_vizinho_novo(viz), ao_vizinho_perdido(viz, motivo),
@@ -370,7 +376,7 @@ class No:
             self.ao_vizinho_perdido(viz, motivo)
 
     # =====================================================================
-    # Heartbeats com medição do RTT (D11, D15, D24, D39)
+    # Heartbeats com medição do RTT (D11, D15, D24, D55)
     # =====================================================================
     def _enviar_heartbeat(self, viz):
         """

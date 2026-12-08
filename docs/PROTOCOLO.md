@@ -45,7 +45,7 @@ Exemplos:
 
 ```json
 {"type": "ANUNCIO", "servidor": "S1", "arranque": 1794830400000, "seq": 42,
- "fluxos": ["movie.Mjpeg", "video2.Mjpeg"], "custo": 12.4, "saltos": 2, "caminho": ["S1", "X"]}
+ "fluxos": ["movie.Mjpeg", "outro.Mjpeg"], "custo": 0.8, "saltos": 2, "caminho": ["S1", "O2"]}
 {"type": "ATIVAR", "fluxo": "S1/movie.Mjpeg"}
 {"type": "ATIVAR_ERRO", "fluxo": "S1/movie.Mjpeg", "motivo": "sem rota para o fluxo"}
 {"type": "HEARTBEAT", "nome": "C", "t": 81234.5, "eco": 90112.8, "espera": 3.1}
@@ -103,7 +103,7 @@ Quando um nó (não cliente) fica sem Destinos, envia `DESATIVAR` à sua Origem,
 | Rota da Origem expirou | 6 s sem anúncio | passa à melhor reserva; a Origem antiga (se ainda é vizinha) recebe `DESATIVAR` (D57); sem reserva, espera por um anúncio |
 | Origem viva mas sem dados | ~1 s sem pacotes dela | com reserva: passa à reserva, a Origem recebe `DESATIVAR` e fica suspensa 10 s; **sem reserva: mantém a Origem** (D47) |
 | `ATIVAR_ERRO` da Origem | — | tenta reservas; sem reserva, passa o erro aos Destinos |
-| Rota melhor (>10% ou menos saltos) | 3 anúncios seguidos | troca sem corte: `ATIVAR` à nova, recebe pelas duas (descarta repetidos), `DESATIVAR` à antiga quando chega o 1.º pacote pela nova |
+| Rota melhor (atraso melhor fora do empate — > 10% e > 2 ms — ou, em empate, menos saltos) | 3 anúncios seguidos | troca sem corte: `ATIVAR` à nova, recebe pelas duas (descarta repetidos), `DESATIVAR` à antiga quando chega o 1.º pacote pela nova |
 
 **Regra geral (D57):** sempre que um nó deixa de usar um vizinho como Origem, por qualquer motivo, envia-lhe `DESATIVAR` (se ainda for vizinho), para sair dos Destinos dele.
 
@@ -153,8 +153,8 @@ UDP, porta 6001. Cada nó, ao reencaminhar, escreve o seu nome como remetente.
 Pacote de dados (mesmo formato acima) com **tipo RTP 96** e conteúdo JSON:
 
 ```json
-{"id": "1795530000000-3", "n": 3, "fluxo": "O1/movie.Mjpeg",
- "caminho": [["O1", 1795530012345.1], ["O2", 1795530012345.8], ["O3", 1795530012346.4]]}
+{"id": "1795530000000-3", "n": 3, "fluxo": "S1/movie.Mjpeg",
+ "caminho": [["S1", 1795530012345.1], ["O2", 1795530012345.8], ["O3", 1795530012346.4]]}
 ```
 
 - Gerado pelo servidor com o comando `p [fluxo]`.
@@ -164,8 +164,8 @@ Pacote de dados (mesmo formato acima) com **tipo RTP 96** e conteúdo JSON:
 - O cliente mostra, por exemplo:
 
 ```
-PING O1/movie.Mjpeg #3 recebido: 3 saltos, 1.32 ms desde o servidor
-   O1     +   0.00 ms   (acumulado    0.00 ms)
+PING S1/movie.Mjpeg #3 recebido: 3 saltos, 1.32 ms desde o servidor
+   S1     +   0.00 ms   (acumulado    0.00 ms)
    O2     +   0.70 ms   (acumulado    0.70 ms)
    O3     +   0.62 ms   (acumulado    1.32 ms)
 ```
@@ -202,10 +202,10 @@ PING O1/movie.Mjpeg #3 recebido: 3 saltos, 1.32 ms desde o servidor
 ### Refresh e religação (D18)
 
 ```
- O1                     Bootstrapper                  O2
-  |--- REGISTER {O1} -------->|   (a cada 5 s: renova o registo de O1)
-  |<-- REGISTER_OK {O2} ------|
-  |  O2 ativo mas não ligado e "O1" < "O2"  ->  O1 religa:
+ O2                     Bootstrapper                  O3
+  |--- REGISTER {O2} -------->|   (a cada 5 s: renova o registo de O2)
+  |<-- REGISTER_OK {O3} ------|
+  |  O3 ativo mas não ligado e "O2" < "O3"  ->  O2 religa:
   |------------------- ligação TCP + HELLO ------------->|
 ```
 

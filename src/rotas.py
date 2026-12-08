@@ -2,8 +2,8 @@
 rotas.py — Tabela de rotas e regras de comparação (Etapa 2).
 
 Estrutura (D40): uma Rota por fluxo, com as candidatas por vizinho lá dentro.
-Regras de comparação entre candidatas (D24, D25, D26, D43):
-    1. atraso acumulado — ganha o menor, mas diferenças < 10% ou < 1 ms
+Regras de comparação entre candidatas (D24, D25, D26, D43, D55):
+    1. atraso acumulado — ganha o menor, mas diferenças < 10% ou < 2 ms
        contam como empate;
     2. nº de saltos — ganha o menor;
     3. desempate final — manter a Origem atual; sem Origem, nome menor.

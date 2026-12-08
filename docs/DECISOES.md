@@ -36,7 +36,7 @@ Formato de cada entrada: **contexto → decisão → porquê → alternativas re
 - **Alternativas rejeitadas:**
   - Tudo em TCP — congelamentos no vídeo em caso de perda.
   - Tudo em UDP — obrigaria a implementar fiabilidade própria para o controlo.
-- **Implicações a ter em conta (por decidir):**
+- **Implicações a ter em conta (resolvidas depois pelas D07, D15 e D23):**
   - TCP é um fluxo de bytes → é preciso definir o enquadramento das mensagens.
   - TCP não deteta rapidamente um vizinho que "morreu" sem fechar a ligação →
     serão necessários heartbeats ao nível da aplicação.
@@ -44,6 +44,8 @@ Formato de cada entrada: **contexto → decisão → porquê → alternativas re
     intermédios saberem reencaminhar.
 - **Ideia para os testes:** comparar o comportamento do vídeo com perda
   configurada nos links do CORE (ex.: 5%) para justificar a escolha.
+  *(Não realizado: os testes com perdas fizeram-se com corte total do link,
+  teste 2.4.)*
 
 ### D03 · Buffer no cliente (intenção, Etapa 4)
 - **Data:** 2026-10-27
@@ -1546,6 +1548,16 @@ Topologia `topologias/etapa2-local.json`: servidores S1 (`movie.Mjpeg`,
 - **Atraso de reprodução adaptativo** (D62): ajustar o tamanho do buffer ao
   jitter medido, em vez de 5 imagens fixas.
  
+- **R7 · Conteúdo do zip do código (2026-12-08):** `src/`, `topologias/`,
+  `videos/` (os 4, para correr sem passos extra), `docs/` **com** as capturas
+  (o registo dos testes tem 71 ligações para elas) e um `README.md` novo
+  (requisitos, estrutura, como correr, comandos). Ficam de fora `ProgEx/`
+  (dos docentes), `vm/`, `relatorio/` (vai em PDF à parte), o enunciado,
+  `.git`, `.github` e `__pycache__`. Antes do zip, comentários e documentos
+  revistos: exemplos com nomes antigos (`O1` → `S1`), "< 1 ms" → "< 2 ms",
+  "suavizado (D39)" → "mediana (D55)", vídeos em `videos/`, cenário 3 com o
+  comportamento da D58/D59, cabeçalho do `no.py` com a D57, D58 e D67.
+
 ## Questões em aberto
 
 - [x] **Plano de testes finais (combinado em 2026-12-06):** os testes dos
@@ -1565,7 +1577,7 @@ Topologia `topologias/etapa2-local.json`: servidores S1 (`movie.Mjpeg`,
       configurados nos links (para ver as rotas seguirem o menor atraso).
       **Feito:** cenário 3 (3.1–3.7c) e cenário 2 com vídeo (2.1–2.6:
       atraso de 100 ms, corte de link, falhas com e sem reserva).
-- [ ] Rever os "Detalhes de implementação da Etapa 2".
+- [x] Rever os "Detalhes de implementação da Etapa 2" (validados pelo grupo em 2026-12-08).
 - [x] **2 servidores com 2 fluxos cada — obrigatório na entrega final.**
       O professor confirmou (2026-11-28) que a solução final tem de estar
       implementada e demonstrada com 2 servidores, como diz o requisito da
