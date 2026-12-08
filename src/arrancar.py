@@ -81,6 +81,26 @@ def terminal(titulo, argv):
     sys.exit("Não encontrei nenhum terminal (xterm, xfce4-terminal ou gnome-terminal).")
 
 
+def variaveis_ecra():
+    """
+    Etapa 4 (D63): os clientes abrem janelas de vídeo, por isso passam para
+    dentro do nó o DISPLAY e o XAUTHORITY da sessão gráfica (o vcmd pode não
+    os passar; com sudo, o XAUTHORITY do utilizador está na sua pasta).
+    """
+    partes = []
+    display = os.environ.get("DISPLAY")
+    if display:
+        partes.append("export DISPLAY=%s" % shlex.quote(display))
+    xauth = os.environ.get("XAUTHORITY")
+    if not xauth and os.environ.get("SUDO_USER"):
+        candidato = os.path.expanduser("~%s/.Xauthority" % os.environ["SUDO_USER"])
+        if os.path.exists(candidato):
+            xauth = candidato
+    if xauth:
+        partes.append("export XAUTHORITY=%s" % shlex.quote(xauth))
+    return "".join(p + " && " for p in partes)
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     seco = "--seco" in sys.argv
@@ -97,8 +117,8 @@ def main():
         if not seco and not os.path.exists(canal):
             print("  !! nó %s não existe nesta emulação (cenário errado?) — ignorado" % nome)
             continue
-        dentro = "cd %s && echo '### %s — %s' && %s; exec bash" % (
-            shlex.quote(SRC), nome, papel, cmd)
+        dentro = "%scd %s && echo '### %s — %s' && %s; exec bash" % (
+            variaveis_ecra(), shlex.quote(SRC), nome, papel, cmd)
         print("  %-18s %-13s %s" % (nome, papel, cmd))
         if not seco:
             argv = terminal("%s — %s" % (nome, papel),

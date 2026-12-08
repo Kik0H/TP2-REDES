@@ -51,12 +51,16 @@ Formato de cada entrada: **contexto → decisão → porquê → alternativas re
   (jitter buffer) que ordena os frames pelo número de sequência, descarta
   frames atrasados e não pede retransmissões.
 - **Porquê:** Absorver variações de atraso sem precisar de confirmações.
-- **Estado:** a detalhar na Etapa 4.
+- **Estado:** concretizada pela **D62** (Etapa 4).
 
 ### D04 · Repositório: o código de exemplo não é versionado
 - **Data:** 2026-10-27
 - **Decisão:** A pasta `ProgEx/` (exemplo dos docentes) fica no `.gitignore`;
   o enunciado é versionado.
+- **Acrescento (2026-12-08):** a pasta `videos/` (o `movie.Mjpeg` e as 3
+  variantes da D64, ~19 MB) **é versionada**, para o repositório e o zip de
+  entrega ficarem completos sem passos extra (o tamanho foi considerado
+  aceitável). O `gerar_videos.py` continua disponível para os gerar de novo.
 
 ## Etapa 1 — Construção da topologia overlay
 
@@ -745,6 +749,17 @@ Formato de cada entrada: **contexto → decisão → porquê → alternativas re
   - Verificação possível no CORE: `ip route get 10.0.8.2` no n7 e
     `ip route get 10.0.7.1` no n8 (o "via" indica por que router sai).
   - Capturas: tabelas do O3 e do O4 do teste de 2026-11-24.
+- **Nota posterior (2026-12-08, depois da D67):** o Nagle (D67) **não**
+  explica esta observação: produz picos de RTT/2 até ~15–20 ms, intermitentes
+  e sem relação com o link que tem atraso; aqui o valor foi ~50 ms = metade
+  exata dos 100 ms configurados, e apareceu com o atraso. No teste 2.3 de
+  2026-12-08 (mesmo atraso de 100 ms no link n3–n7) o link O3–O4 **não** foi
+  afetado (rota "via O4" no O3 com 0,32 ms): como os dois caminhos têm o
+  mesmo custo OSPF, o sentido escolhido depende da escolha entre caminhos
+  iguais (ECMP) feita pelo router, que pode mudar de execução para execução
+  (ex.: com as portas TCP da ligação). A limitação continua possível; desta
+  vez não aconteceu. Para confirmar numa execução: `ip route get` /
+  `traceroute` nos dois sentidos durante o atraso.
 
 ### D50 · 2.º servidor em todos os cenários e cenário 3 a partir da figura 1
 - **Data:** 2026-12-06
@@ -887,6 +902,13 @@ Formato de cada entrada: **contexto → decisão → porquê → alternativas re
   continuaram com 0 perdidos.
 - **Capturas:** antes — [`d55-antes-O5-trocas-de-origem.png`](capturas/cenario3/d55-antes-O5-trocas-de-origem.png);
   depois — [`3.2b-logs-O5-O6-sem-trocas.png`](capturas/cenario3/3.2b-logs-O5-O6-sem-trocas.png).
+- **Nota posterior (2026-12-08, D67):** a causa principal do "ruído" que
+  motivou a D55 era, muito provavelmente, o algoritmo de Nagle no TCP de
+  controlo (heartbeats retidos até ~40 ms), e não só o tempo de
+  processamento — descoberto no cenário 2 com vídeo e corrigido pela D67
+  (`TCP_NODELAY`). A D55 continua válida e útil: a mediana filtra os picos
+  que restam (VM/processos ocupados) e os resultados dos testes com ela
+  mantêm-se; mas a explicação do problema original deve citar a D67.
 
 ### D56 · Expiração de rotas de reserva só aparece no log em modo detalhado
 - **Data:** 2026-12-06
@@ -1040,6 +1062,199 @@ Formato de cada entrada: **contexto → decisão → porquê → alternativas re
 - **Alternativas rejeitadas:** desistir ao fim de 60 s (limite arbitrário);
   só retomar com alguns erros (os outros também são temporários); não
   mostrar nada enquanto espera.
+
+## Etapa 4 — Streaming de vídeo
+
+Factos de partida: o `movie.Mjpeg` do ProgEx tem 500 imagens JPEG
+independentes, de 5 a 14 KB (média 8,5 KB); a 20 imagens/s dura 25 s e cada
+fluxo ocupa ~1,4 Mbit/s. O servidor do ProgEx envia uma imagem inteira por
+pacote RTP (PT 26, nº de sequência = nº da imagem) a cada 50 ms; o cliente
+(`ClienteGUI`) mostra cada imagem que chega numa janela Tkinter.
+
+**Base: Estratégia 1 do enunciado** (código do livro, ajustado pelos docentes
+— ProgEx), adaptado ao overlay:
+
+| Do ProgEx | Na nossa solução |
+|---|---|
+| `VideoStream.nextFrame()`: lê `[5 dígitos com o tamanho][JPEG]` | mesmo formato (`ler_mjpeg` no `servidor.py`, `gerar_videos.py`); as imagens ficam em memória e o vídeo repete (D60) |
+| `Servidor.sendRtp()`: uma imagem a cada 50 ms, um pacote RTP por imagem | igual (D61), mas só nos fluxos com Destinos e pelo overlay |
+| `RtpPacket.encode()`: RTP v2, PT 26 (MJPEG), nº de sequência = nº da imagem | mesmo cabeçalho (`protocolo.rtp_codificar`, escrito por nós porque o ProgEx não é versionado, D04), dentro do nosso pacote de dados com o id do fluxo e o remetente (D23, D46) |
+| Envio direto do servidor para um cliente (`127.0.0.1:25000`) | o pacote percorre a árvore do overlay (UDP 6001), replicado onde os caminhos se separam |
+| RTSP (SETUP/PLAY/TEARDOWN) no `Client.py` | não usado: o `ATIVAR`/`DESATIVAR` do nosso protocolo faz esse papel (D31, D33) |
+| `ClienteGUI`: janela Tkinter, `ImageTk.PhotoImage`, descarta pacotes atrasados, escreve cada imagem num ficheiro `cache-*.jpg` | janela Tkinter com `ImageTk` (D63), imagens descodificadas em memória (sem ficheiro de cache), buffer de 5 imagens a ritmo fixo (D62); os atrasados já são descartados nos nós (D38) |
+
+### D60 · Fim do vídeo: repete em ciclo, com o nº de sequência sempre a subir
+- **Data:** 2026-12-06
+- **Decisão:** quando chega à última imagem, o servidor volta à 1.ª e
+  continua; o nº de sequência RTP não volta a 0 (continua a subir, módulo
+  2^16).
+- **Porquê:** cumpre o requisito da D36 (o servidor nunca para de enviar,
+  senão o fim do vídeo pareceria uma falha); como o nº não recomeça, o
+  recomeço do vídeo não é confundido com pacotes repetidos (D38).
+- **Consequência:** cada fluxo funciona como um canal "em direto": o vídeo
+  avança mesmo sem ninguém a ver, e quem começa a ver apanha-o a meio — é o
+  único modo coerente com a árvore partilhada (vários clientes recebem o
+  mesmo pacote).
+- **Sem pausa / avançar / recuar:** o enunciado não os pede (objetivo:
+  entrega "com requisitos de tempo real" a N clientes; Etapa 4: "reproduzir
+  o vídeo numa janela"), e no `ClienteGUI` do ProgEx os botões *Setup* e
+  *Pause* estão por implementar. Num canal partilhado, um cliente não pode
+  pausar ou recuar o envio sem afetar os outros; teria de ser feito só no
+  cliente (ex.: guardar as imagens recebidas enquanto está em pausa) →
+  trabalho futuro.
+- **Alternativas rejeitadas:** terminar no fim (os nós achariam que houve uma
+  falha e o fluxo desaparecia ao fim de 25 s).
+
+### D61 · Uma imagem por pacote UDP; a fragmentação fica para o IP
+- **Data:** 2026-12-06
+- **Decisão:** cada imagem vai inteira num pacote RTP/UDP (como no ProgEx); o
+  IP divide-o em ~6–10 fragmentos (MTU 1500) e junta-os no destino.
+- **Porquê:** simples e não mexe no nº de sequência por pacote nem na lógica
+  de duplicados e troca sem corte (D23, D38).
+- **Limitação (para o relatório):** com perdas num link, perder 1 fragmento
+  faz perder a imagem inteira (probabilidade de perder uma imagem ≈ 1 − (1 −
+  p)^n, com n fragmentos). Trabalho futuro: fragmentar na aplicação (vários
+  pacotes RTP por imagem, como no RFC 2435).
+- **Alternativas rejeitadas:** fragmentar na aplicação (mais robusto, mas
+  bastante mais código: nº por fragmento, remontagem, imagens incompletas).
+
+### D62 · Buffer de reprodução no cliente: ~5 imagens, mostradas a 20/s (concretiza a D03)
+- **Data:** 2026-12-06
+- **Decisão:** o cliente guarda as imagens recebidas por ordem de nº de
+  sequência e só começa a mostrar quando tem **5** (250 ms); depois mostra
+  uma a cada 50 ms. Se o buffer esvaziar (ex.: durante uma falha), pára e
+  volta a encher ("interrupção"). Imagens mais antigas do que a última
+  mostrada são descartadas. Sem retransmissões.
+- **Porquê:** vídeo a ritmo constante mesmo quando os pacotes chegam
+  irregulares; cumpre a intenção da D03.
+- **Custo:** +250 ms de atraso no arranque e depois de cada interrupção.
+- **Alternativas rejeitadas:** sem buffer (mostrar cada imagem ao chegar —
+  vídeo aos solavancos com variação de atraso).
+
+### D63 · Uma janela por fluxo no cliente
+- **Data:** 2026-12-06
+- **Decisão:** `ver <fluxo>` abre uma janela com o vídeo; `parar <fluxo>`
+  fecha-a, e fechar a janela equivale a `parar`. Título `<cliente> —
+  <fluxo>` e uma linha de estado (recebidos, perdidos, buffer, mostradas,
+  interrupções). Durante uma falha a janela fica aberta, com a última imagem
+  e "à espera de que volte" (D59).
+- **Porquê:** um cliente com dois fluxos (ex.: o C4 no teste 3.3) mostra os
+  dois; o mapeamento comando ↔ janela é direto.
+- **Alternativas rejeitadas:** uma só janela com o fluxo escolhido.
+
+### D64 · Quatro vídeos: o `movie.Mjpeg` e três variantes geradas com o nome na imagem
+- **Data:** 2026-12-06
+- **Decisão:** um script gera `outro`, `clip` e `video2` a partir do
+  `movie.Mjpeg`, com uma etiqueta colorida em cada imagem (nome do vídeo);
+  o `movie` fica igual ao original.
+- **Porquê:** cada servidor tem de ter 2 fluxos (requisito confirmado pelo
+  professor) e só há um vídeo de teste; na demonstração vê-se logo que
+  fluxo mostra cada janela.
+- **Alternativas rejeitadas:** copiar o movie 4 vezes (indistinguíveis); 1
+  vídeo por servidor (não cumpre o requisito).
+
+### D65 · O servidor envia sempre vídeo (acabam os dados de teste da D42)
+- **Data:** 2026-12-06
+- **Decisão:** o conteúdo de teste (1000 B) é substituído pelas imagens do
+  vídeo; se um ficheiro de vídeo não existir, o servidor não arranca.
+- **Porquê:** um só modo, menos código; os testes finais são todos com
+  vídeo real.
+- **Alternativas rejeitadas:** manter uma opção `--teste`.
+
+### Implementação e testes da Etapa 4 (a rever pelo grupo)
+- `src/gerar_videos.py` (D64): lê o `movie.Mjpeg` do ProgEx e escreve em
+  `videos/` o `movie` (cópia) e `outro` (azul), `clip` (verde) e `video2`
+  (laranja) com o nome numa etiqueta (JPEG qualidade 75; 5–17 KB por imagem).
+- `servidor.py`: carrega os vídeos para memória ao arrancar (procura-os em
+  `../videos/` se o caminho não existir); a cada 50 ms avança uma imagem em
+  todos os vídeos e envia-a nos fluxos ativos (D60, D61).
+- `ecra.py` (novo): `Reprodutor` = buffer da D62 (por ordem de nº de
+  sequência; máximo 60 imagens; conta mostradas, interrupções e descartadas);
+  `Ecra` = janelas Tkinter da D63. O Tkinter tem de correr na thread
+  principal, por isso o `ott.correr` passa a chamar `no.ciclo_principal()`
+  (no cliente é o ciclo das janelas) e o Ctrl+C passa a só pedir a saída.
+  Sem DISPLAY ou sem Tkinter/Pillow o cliente corre **sem janelas** (o buffer
+  e as estatísticas funcionam na mesma) e avisa no log.
+- `cliente.py`: `ver` abre a janela, `parar` (ou fechar a janela) fecha-a;
+  na retoma (D59) o buffer recomeça; o `e` e o resumo mostram mostradas,
+  interrupções e nível do buffer.
+- **Teste local sem ecrã** (S1–O2–{C1,C2}): `S1/movie` no C1 e `S1/outro` no
+  C2, 0 perdidos, ~20 imagens mostradas por segundo, 0 interrupções, buffer
+  entre 4 e 5; `parar` e Ctrl+C terminam limpos.
+- **Teste local com ecrã virtual** (Xvfb): duas janelas no C1 (`movie` e
+  `outro`, este com a etiqueta azul), linha de estado a atualizar; `parar
+  S1/movie.Mjpeg` fecha só essa janela.
+- **A testar no CORE** (janelas nos nós, vídeo pelos 3 cenários).
+
+### D66 · Buffer com imagens a mais: mostra ~10% mais depressa até voltar ao alvo (complementa a D62)
+- **Data:** 2026-12-06
+- **Problema (teste 4.2, cenário 1):** o buffer do C1 ficou estável em
+  9–10 imagens (alvo: 5). O ecrã atrasou-se algures (provavelmente quando o
+  C2 abriu as janelas e a VM ficou ocupada) e, como o buffer mostrava
+  exatamente 20 imagens/s — o mesmo ritmo a que chegam —, o excesso nunca
+  era recuperado: ~250 ms de atraso a mais para sempre, a crescer a cada
+  "engasgo" (até ao limite de 60 imagens = 3 s).
+- **Decisão:** quando, depois de mostrar uma imagem, ficam no buffer 5 ou
+  mais (o normal são 4), a seguinte é mostrada ao fim de **45 ms** em vez de
+  50 ms (vídeo a 1,1x), até voltar ao alvo. Nenhuma imagem é saltada.
+- **Porquê:** recupera o atraso sem saltos visíveis (o vídeo não tem som,
+  por isso 10% mais rápido durante uns segundos quase não se nota); é a
+  técnica habitual dos leitores de vídeo.
+- **Implementação:** cada `Reprodutor` decide quando mostra a próxima
+  imagem; o ecrã verifica de 10 em 10 ms (antes: tique fixo de 50 ms).
+- **Verificação:** teste unitário — chegam 20 imagens/s e o ecrã congela
+  0,5 s → o buffer sobe para 14 e volta a 5 em ~4,5 s (2 imagens/s
+  recuperadas), sem interrupções.
+- **Confirmado no CORE** (teste 4.2b): com 3 fluxos em 2 clientes o buffer
+  ficou sempre em 4/5 (alvo), sem interrupções.
+- **Relação com a teoria (para o relatório):** a regra "depois de a
+  reprodução começar, respeitar o ritmo original" (o buffer absorve o
+  jitter) é respeitada em regime normal (uma imagem a cada 50 ms, venha
+  quando vier). A D66 é uma **exceção consciente**: só quando há atraso
+  acumulado a mais, troca fidelidade ao ritmo (1,1x durante uns segundos)
+  por latência controlada. Nenhuma opção respeita tudo: saltar imagens
+  quebra a continuidade, não fazer nada deixa o atraso crescer. Técnica
+  conhecida como *adaptive media playout* (ex.: leitores em direto que
+  aceleram ligeiramente para "apanhar" o direto). Do mesmo modo, quando o
+  buffer esvazia a reprodução pára e volta a encher (D62) — comportamento
+  típico de streaming a pedido; em tempo real estrito as imagens atrasadas
+  seriam descartadas e a reprodução nunca pararia.
+- **Alternativas rejeitadas:** saltar imagens acima de 10 (salto visível de
+  250 ms); deixar como está (o atraso só aumenta).
+
+### D67 · Ligações de controlo sem o algoritmo de Nagle (`TCP_NODELAY`)
+- **Data:** 2026-12-08
+- **Problema (cenário 2 com vídeo):** o atraso medido em alguns links subia
+  de ~0,5 ms para **15–20 ms** durante minutos e depois voltava ao normal,
+  provocando trocas de Origem ida-e-volta (sem perdas, D38). Na captura, era
+  o link O3–O2 medido pelo O3 (rota "via O2" com 15,8 ms, quando o O2 está a
+  0,5 ms do S1). A VM **não** estava sobrecarregada (`top`: 76% parada,
+  carga 0,09), por isso não era CPU.
+- **Causa provável:** o TCP das ligações de controlo usava o algoritmo de
+  Nagle. Depois de um nó enviar uma mensagem pequena (ex.: um anúncio), o
+  outro lado atrasa o ACK até ~40 ms (ACK atrasado do Linux) e, entretanto,
+  o Nagle **retém** o heartbeat seguinte até esse ACK chegar → o RTT medido
+  sobe. Como anúncios e heartbeats têm ambos período de 2 s (temporizadores
+  independentes), quando ficam "em fase" todos os heartbeats caem nessa
+  janela e o atraso fica alto durante minutos; com a deriva dos
+  temporizadores volta ao normal — o padrão observado.
+- **Decisão:** desligar o Nagle (`TCP_NODELAY`) em todas as ligações de
+  controlo entre nós (as que abrimos e as que aceitamos).
+- **Porquê:** corrige a causa provável em vez de esconder o sintoma; é o
+  habitual em protocolos com mensagens pequenas e sensíveis ao tempo (as
+  nossas mensagens são poucas e pequenas, o custo em pacotes é desprezável).
+- **Plano:** se os picos continuarem, acrescentar a opção B (atraso do link
+  = mínimo das últimas 5 medições).
+- **Alternativas rejeitadas (por agora):** mínimo das últimas 5 medições
+  (filtra o sintoma, esconde a causa); as duas juntas; deixar e documentar.
+- **Verificação:** teste local sem erros (links a ~0,4 ms). **Confirmado no
+  CORE** (teste 2.2b): ~5 min com vídeo sem picos nem trocas; o atraso
+  normal dos links baixou de ~0,3–0,6 ms para ~0,1 ms. O plano B (mínimo de
+  5) não foi preciso.
+- **Nota:** isto explica provavelmente também observações anteriores (as
+  oscilações do O5 no cenário 3 antes da D55 e os 16 ms no link O5–O7 no
+  arranque) — a D55 filtrava parte do efeito sem atacar a causa.
+- 📷 [`c2-pico-O3-O2-15ms.png`](capturas/etapa4/c2-pico-O3-O2-15ms.png), [`c2-top-vm.png`](capturas/etapa4/c2-top-vm.png)
 
 ## Cenários de teste
 
@@ -1196,10 +1411,50 @@ Confirmar ou alterar:
 - O bootstrapper só regista no log os refreshes com `-v` (para não encher
   o ecrã de 5 em 5 s).
 
+## Testes realizados (Etapa 4 — vídeo, CORE — cenário 1) — 2026-12-06
+
+Arranque com `arrancar.py 1`. Servidores S1 (`movie`, `outro`) e S2 (`clip`,
+`video2`); links sem atraso nem perdas configurados. Capturas em
+[`docs/capturas/etapa4/`](capturas/etapa4/).
+
+| Teste | Resultado |
+|---|---|
+| **4.1 · Janela de vídeo no CORE** (`ver S1/movie.Mjpeg` no C1) | ✔ A janela abre dentro do nó do CORE (título `C1 — S1/movie.Mjpeg`) e mostra o vídeo. Linha de estado ao fim de ~35 s: `via O2 · 699 recebidos · 0 perdidos · buffer 4/5 · 695 mostradas · 0 interrupções` — as imagens de 5–14 KB (fragmentadas pelo IP, D61) chegam todas; a diferença recebidos − mostradas (4) são as imagens no buffer (D62).<br>📷 [`4.1-C1-janela-movie.png`](capturas/etapa4/4.1-C1-janela-movie.png) |
+| **4.2 · Dois servidores, dois fluxos no mesmo cliente** (C2: `ver S1/movie.Mjpeg` e `ver S2/clip.Mjpeg`; ~2 min a correr) | ✔ O C2 tem **duas janelas** a mostrar ao mesmo tempo o `S1/movie` e o `S2/clip` (etiqueta verde), cada um vindo de um servidor diferente. Ambos com **0 perdidos, 0 duplicados, 0 interrupções**, buffer 5/5; o vídeo (25 s) já repetiu várias vezes sem cortes (2 864 imagens mostradas, D60).<br>✔ O2: `S1/movie` Origem S1 → Destinos **C1, C2** (1 cópia recebida, 2 enviadas — replicação no O2); `S2/clip` Origem S2 → C2; `S1/outro` e `S2/video2` inativos (ninguém os vê, nada é enviado).<br>⚠ **Observação — buffer do C1 acima do alvo:** o `e` do C1 mostra o buffer em **9–10/5** de forma estável (o do C2 está em 5/5). Algures o C1 atrasou-se a mostrar (provavelmente quando o C2 abriu as janelas e a VM ficou ocupada); como o buffer mostra exatamente 20 imagens/s, o mesmo ritmo a que chegam, o excesso nunca é recuperado: o C1 fica com ~250 ms de atraso a mais, para sempre (limite: 60 imagens = 3 s). → corrigido pela **D66** (confirmado no 4.2b).<br>📷 [`4.2-C2-janelas-movie-clip.png`](capturas/etapa4/4.2-C2-janelas-movie-clip.png), [`4.2-C1-C2-e-buffer.png`](capturas/etapa4/4.2-C1-C2-e-buffer.png), [`4.2-O2-t-replicacao.png`](capturas/etapa4/4.2-O2-t-replicacao.png) |
+| **4.2b · Repetição do 4.2 com a D66** (código novo; C1 `ver S1/movie`, C2 `ver S1/movie` + `ver S2/clip`) | ✔ Os três fluxos ficaram **no alvo**: buffer 4/5 em todos durante ~1 min (o do C1 passou por 5/5 no início e desceu sozinho). 0 perdidos, 0 duplicados, 0 interrupções (C1: 2 366 recebidos / 2 362 mostradas; C2: `movie` 1 990 / 1 986 e `clip` 1 183 / 1 179 — a diferença de 4 são as imagens no buffer). → **D66 confirmada**.<br>📷 [`4.2b-C1-C2-buffer-no-alvo-D66.png`](capturas/etapa4/4.2b-C1-C2-buffer-no-alvo-D66.png) |
+| **4.3 · Fechar a janela = `parar`** (C2 fecha com ✕ a janela do `S2/clip` às 19:37:15) | ✔ C2: `S2/clip.Mjpeg: sem Destinos -> DESATIVAR a O2 (poda)` → `deixou de ver S2/clip.Mjpeg`; a janela do `S1/movie` continua (0 perdidos, buffer 4/5).<br>✔ O2: `DESATIVAR S2/clip.Mjpeg de C2` → `S2/clip.Mjpeg: sem Destinos -> DESATIVAR a S2 (poda)` — como o C2 era o único a ver o `clip`, a poda sobe **até ao servidor** e o S2 deixa de o enviar (D33). O `S1/movie` continua com Destinos C1, C2.<br>(O plano era fechar a do `S1/movie`; com o `clip` o resultado é mais completo: mostra a poda a subir até ao servidor. Fechar o `S1/movie` só tiraria o C2 dos Destinos do O2, que continuaria a receber pelo C1.)<br>📷 [`4.3-C2-fecha-janela-clip.png`](capturas/etapa4/4.3-C2-fecha-janela-clip.png), [`4.3-O2-poda-ate-S2.png`](capturas/etapa4/4.3-O2-poda-ate-S2.png) |
+
+## Testes realizados (Etapa 4 — vídeo, CORE — cenário 2) — 2026-12-08
+
+Arranque com `arrancar.py 2`. Servidores S1 (`movie`, `outro`) e S2 (`clip`,
+`video2`). Capturas em [`docs/capturas/etapa4/`](capturas/etapa4/) (prefixo
+`c2-`).
+
+| Teste | Resultado |
+|---|---|
+| Observação · oscilação do O3 no início do 2.1 (C1 e C2 a ver `S1/movie`, 15:50–15:52) | ⚠ O O3 trocou de Origem 6 vezes em ~2 min entre O2 e O4 (trocas sem corte, D38: **0 perdidos e 0 interrupções no C1**). Padrão: o custo pelo O2 (2 saltos) dava picos de **12–20 ms** (os links medem ~0,5 ms no `v`) → troca para o O4 (3 saltos); com o vídeo fora desse caminho o custo voltava a 0,3 ms → empate → menos saltos → volta ao O2. Hipótese inicial: o próprio tráfego de vídeo atrasaria os heartbeats (métrica sensível à carga). *Causa confirmada depois:* Nagle + ACK atrasado no TCP de controlo, com os temporizadores de anúncios e heartbeats (ambos de 2 s) em fase → **D67** (teste 2.2b: sem picos nem trocas). Depois de 15:52:37 **estabilizou** (≥ 2 min sem trocas). Decisão do grupo na altura: ignorar e vigiar; voltou a acontecer no 2.2 → resolvido pela D67.<br>📷 [`c2-2.1-O3-oscila-O2-O4.png`](capturas/etapa4/c2-2.1-O3-oscila-O2-O4.png) |
+| **2.1 · Árvore do S1 com vídeo** (C1 e C2 a ver `S1/movie`; ~16:00) | ✔ O2: Origem S1 → Destinos **O3, O4** (replicação no O2, 0 perdidos). O3: Origem O2 → C1, reserva via O4 (3 saltos). O4: Origem O2 → C2, reserva via O3 (3 saltos). Fluxos não pedidos inativos.<br>✔ PING: C1 `S1>O2>O3>C1` (3 saltos, 3,63 ms); C2 `S1>O2>O4>C2` (3 saltos, 4,30 ms).<br>✔ Vídeo: C1 11 443 recebidos / 11 439 mostradas, C2 11 460 / 11 456 — **0 perdidos, 0 interrupções**, buffer 4–5/5 (~9,5 min de vídeo). Os 3 duplicados descartados no O3 vêm das trocas sem corte da observação acima (D38).<br>📷 [`c2-2.1-O2-O4-t.png`](capturas/etapa4/c2-2.1-O2-O4-t.png), [`c2-2.1-O3-t.png`](capturas/etapa4/c2-2.1-O3-t.png), [`c2-2.1-C1-ping.png`](capturas/etapa4/c2-2.1-C1-ping.png), [`c2-2.1-C2-ping.png`](capturas/etapa4/c2-2.1-C2-ping.png) |
+| **2.2 · Dois servidores, caminhos diferentes** (C1 a ver `S1/movie` + `ver S2/clip.Mjpeg`; `p` no S2, ~16:03) | ✔ PING do clip no C1: `S2>O4>O3>C1` (3 saltos, 1,34 ms); o do movie continua `S1>O2>O3>C1`.<br>✔ O3: `S1/movie` Origem **O2** → C1 e `S2/clip` Origem **O4** → C1 — dois fluxos, duas Origens. O4: `S1/movie` Origem O2 → C2 e `S2/clip` Origem S2 → **O3**. O link O3–O4 só leva o fluxo do S2: **as árvores dos dois servidores seguem caminhos diferentes**.<br>✔ C1 com as duas janelas: `movie` 15 585 / 15 581 e `clip` 372 / 367 (recebidos / mostradas), 0 perdidos, 0 interrupções.<br>⚠ Observação: durante o teste houve **picos de ~20 ms** no custo das rotas do S2 (medidos no link O4–S2 e propagados a todos os custos a jusante), que desciam passado algum tempo e provocaram algumas trocas ida-e-volta (ex.: 5 duplicados descartados no O3 = trocas sem corte). Diagnóstico: a VM não estava sobrecarregada (`top`: 76% parada); o link afetado era o O3–O2 (medido no O3); causa provável = Nagle + ACK atrasado no TCP de controlo → **D67**.<br>📷 [`c2-2.2-C1-ping-clip.png`](capturas/etapa4/c2-2.2-C1-ping-clip.png), [`c2-2.2-O3-O4-t.png`](capturas/etapa4/c2-2.2-O3-O4-t.png) |
+| **2.2b · Repetição do 2.2 com a D67** (`TCP_NODELAY`; C1 `movie` + `clip`, C2 `movie`; ~5 min sem mexer) | ✔ **0 trocas de Origem e nenhum pico** em ~5 min. Atrasos dos links no `v`: O3 → C1 0,14 / O2 0,10 / O4 0,13 ms; O4 → C2 0,09 / O2 0,10 / O3 0,13 / S2 0,12 ms — não só os picos de 15–20 ms desapareceram como o valor normal baixou de ~0,3–0,6 ms para **~0,1 ms** (o Nagle também atrasava um pouco as medições "normais"). PING do clip no C1: `S2>O4>O3>C1` em **0,69 ms** (antes: 1,34 ms). Árvores iguais às do 2.2; C1 com os dois fluxos a 0 perdidos, 0 interrupções. → **D67 confirmada**.<br>📷 [`c2-2.2b-C1-ping-D67.png`](capturas/etapa4/c2-2.2b-C1-ping-D67.png), [`c2-2.2b-O3-t-v-D67.png`](capturas/etapa4/c2-2.2b-O3-t-v-D67.png), [`c2-2.2b-O4-t-v-D67.png`](capturas/etapa4/c2-2.2b-O4-t-v-D67.png) |
+| **2.3 · Atraso de 100 ms no link O2–O3** (Delay 100000 us; C1 a ver `movie` + `clip`) | ✔ O3: `O4 é melhor há 3 anúncios (0,3 ms/3 saltos contra 100,3 ms/2)` → troca sem corte O2 → **O4** (16:24:22). Tabela: `S1/movie` via O2 100,33 ms vs via O4 0,32 ms (Origem O4); o `S2/clip` já vinha do O4 e não mudou.<br>✔ PING do movie no C1: `S1>O2>O4>O3>C1` (4 saltos, **2,28 ms**) — o link lento deixou de ser usado (pelo caminho direto seriam >100 ms).<br>✔ Vídeo: **0 interrupções**, buffer 4–5/5; **1 perdido** no `movie`. Explicação provável: na troca sem corte (D38) o caminho novo é ~100 ms mais rápido, por isso o 1.º pacote pelo O4 chega "à frente" dos que ainda vinham pelo link lento; esses deixam de ser aceites (já não vêm da Origem) e a imagem entre os dois conta como perdida. Limitação conhecida da D38 quando os dois caminhos têm atrasos muito diferentes; o buffer (D62) escondeu-a (sem interrupção).<br>📷 [`c2-2.3-O3-t-delay100.png`](capturas/etapa4/c2-2.3-O3-t-delay100.png), [`c2-2.3-C1-ping-desvio.png`](capturas/etapa4/c2-2.3-C1-ping-desvio.png), [`c2-2.3-C1-janela.png`](capturas/etapa4/c2-2.3-C1-janela.png) |
+| **2.3b · Delay reposto a 0** | ✔ O3 (16:30:49): `O2 é melhor há 3 anúncios (0,2 ms/2 saltos contra 0,3 ms/3)` → troca sem corte O4 → **O2**. Atrasos empatados (< 2 ms) → decidem os saltos (2 vs 3). Sem novas perdas (continua 1 perdido no `movie`, do 2.3); `S2/clip` continua pelo O4.<br>📷 [`c2-2.3b-O3-volta-O2.png`](capturas/etapa4/c2-2.3b-O3-volta-O2.png) |
+| **2.4 · Corte do link O2–O3** (Loss 100%; C1 a ver `movie` + `clip`) | ✔ O3 (16:34:17): `Origem O2 falhou (1,0 s sem dados) -> reserva O4 (D35)` — deteção pela falta de vídeo em ~1 s (D36); 6 s depois `vizinho O2 perdido (sem heartbeat há mais de 6s)` (Etapa 1). Tabela: `S1/movie` Origem **O4** (`S1>O2>O4`), `S2/clip` não afetado (já vinha do O4).<br>✔ C1: `movie` com **21 perdidos e 1 interrupção** (o vídeo congelou ~1 s e continuou: ~1 s de deteção a 20 imagens/s ≈ 20 imagens); PING `S1>O2>O4>O3>C1` (4 saltos, 2,28 ms). `clip`: 0 perdidos, 0 interrupções.<br>Observação: o O3 registou `refresh no bootstrapper falhou: timed out` e depois `[Errno 113] No route to host`. O caminho IP do O3 (n7) até ao bootstrapper passava pelo link cortado e o OSPF do CORE demora ~40 s a perceber que o vizinho morreu e a encontrar outro caminho (pelo n8). Só afeta o refresh (D18): o plano de dados e as rotas do overlay não dependem do bootstrapper; se ficar >15 s sem refresh, o bootstrapper esquece o O3 até ao próximo refresh bem-sucedido.<br>📷 [`c2-2.4-C1-janela-freeze.png`](capturas/etapa4/c2-2.4-C1-janela-freeze.png), [`c2-2.4-C1-e.png`](capturas/etapa4/c2-2.4-C1-e.png), [`c2-2.4-O3-log-t.png`](capturas/etapa4/c2-2.4-O3-log-t.png) |
+| **2.4b · Link cortado durante minutos e depois reposto** | Com o link ainda cortado (e o OSPF já convergido), o `v` do O3 mostrava só **C1 e O4**: a ligação de overlay O2–O3 **não voltou** por outro caminho IP. Motivo: o IP do O3 no overlay é 10.0.7.1, a interface do próprio cabo n3–n7 (D48); para o O2 (n3) essa rede está diretamente ligada, por isso tenta sempre pelo cabo cortado e nunca pelo n8. (Com nós em PCs de uma só interface, ou com o IP numa interface de loopback, a ligação voltaria pelo caminho alternativo — nota para o relatório, ligada à D20/D49.)<br>✔ Loss reposta a 0: 16:38:27 `HELLO recebido de O2 (10.0.7.2)` (religação pelo refresh, D18/D21) → 16:38:33 `O2 é melhor há 3 anúncios (0,3 ms/2 saltos contra 0,6 ms/3)` → troca sem corte O4 → **O2** (1 duplicado descartado, **sem novos perdidos**: continua com os 21 do corte).<br>📷 [`c2-2.4b-O3-v-link-cortado.png`](capturas/etapa4/c2-2.4b-O3-v-link-cortado.png), [`c2-2.4b-O3-volta-O2.png`](capturas/etapa4/c2-2.4b-O3-volta-O2.png) |
+| **2.5 · Falha do O3 sem reserva: fail-safe + retoma com vídeo** (Ctrl+C no O3 às 16:41:00; C1 a ver `movie` + `clip`, nada escrito no C1) | ✔ C1: `vizinho O3 perdido (LEAVE)` → os 4 fluxos `deixaram de estar disponíveis` → `à espera de que volte` (D59) → 16:41:01 `isolado … a pedir um vizinho de substituição` → **`link de emergência com O2 criado (D58)`** (o bootstrapper sugere os vizinhos do O3 — O2, O4 — por ordem de nome) → `S1/movie retomado automaticamente após 1 s` e `S2/clip … após 2 s` (o clip chega agora por `S2>O4>O2>C1`).<br>✔ Vídeo: as janelas congelaram ~1,5–2,5 s e retomaram sozinhas; `movie` +31 perdidos (52 no total, 21 eram do 2.4) e +1 interrupção; `clip` 51 perdidos, 1 interrupção. Depois, 0 novas perdas.<br>📷 [`c2-2.5-C1-failsafe-retoma.png`](capturas/etapa4/c2-2.5-C1-failsafe-retoma.png) |
+| **2.5b · O3 volta; o link de emergência mantém-se** | ✔ `v` do C1: **O3** (original) e **O2 `(link de emergência, D58)`**, ambos a 0,13 ms. `t`: `S1/movie` Origem O2 (`S1>O2`, 2 saltos) contra via O3 (3 saltos) → fica no O2; `S2/clip` Origem O2 (0,34 ms) contra via O3 (0,29 ms), ambos com 3 saltos → empate, mantém a atual (D43/D55). Como os dois fluxos usam o link de emergência, ele **não fecha** — comportamento decidido na D58 (fecha só quando nenhum fluxo o usa). Sem novas perdas.<br>📷 [`c2-2.5b-C1-link-emergencia-mantem.png`](capturas/etapa4/c2-2.5b-C1-link-emergencia-mantem.png) |
+| **2.5c · Fechar as janelas: o link de emergência fecha** | ✔ Fechadas as duas janelas no C1: `S1/movie: sem Destinos -> DESATIVAR a O2 (poda)` (16:45:54), `S2/clip: … (poda)` (16:45:56) → 16:45:57 **`link de emergência com O2 fechado: há vizinhos originais e nenhum fluxo passa por ele (D58)`** → o C1 fica só com o O3 (topologia configurada).<br>📷 [`c2-2.5c-C1-link-emergencia-fecha.png`](capturas/etapa4/c2-2.5c-C1-link-emergencia-fecha.png) |
+| **2.6 · Falha do O3 com reserva configurada** (`arrancar.py 2r`: C1 com vizinhos O3 e O4; C1 a ver `S1/movie`; Ctrl+C no O3 às 16:48:21) | ✔ C1: `vizinho O3 perdido (LEAVE)` → **no mesmo segundo** `Origem O3 falhou … -> reserva O4 (D35)` → `Origem O3 -> O4 (reserva)`. Nenhum "isolado" nem link de emergência (não foi preciso o fail-safe).<br>✔ Vídeo: **0 perdidos, 0 interrupções** (182 recebidos antes, 382 depois, buffer 4/5) — a troca demorou menos do que o intervalo entre imagens e o buffer (250 ms) cobriu-a.<br>**Comparação 2.5 × 2.6 (para o relatório):** sem reserva configurada, o fail-safe (D58) + retoma (D59) recuperam em ~1–2,5 s (31–51 imagens perdidas, 1 interrupção por fluxo) e dependem do bootstrapper; com uma reserva já configurada a recuperação é imediata e sem perdas. As duas proteções complementam-se: a reserva configurada é mais rápida, o fail-safe cobre o que a configuração não previu.<br>📷 [`c2r-2.6-C1-reserva-0-perdidos.png`](capturas/etapa4/c2r-2.6-C1-reserva-0-perdidos.png) |
+
 ## Testes realizados (Etapas 2 e 3, CORE — cenário 3, D50/D54) — 2026-12-06
 
 Arranque com `arrancar.py 3`. Servidores S1 (`movie`, `outro`) e S2 (`clip`,
 `video2`); links sem atraso nem perdas configurados.
+**Nota (D67):** estes testes são anteriores à D67. Os atrasos de link medidos
+pelos heartbeats (`v`, custos no `t`) incluem por isso até ~0,5 ms (e, às
+vezes, picos de 15–20 ms) de atraso do TCP de controlo; com a D67 os links sem
+atraso medem ~0,1 ms. As conclusões (caminhos escolhidos, trocas com atrasos
+de 50–100 ms, falhas, fail-safe) não dependem disso. Os tempos do PING (plano
+de dados, UDP) não são afetados.
 Capturas de ecrã em [`docs/capturas/cenario3/`](capturas/cenario3/) (ligadas em cada teste).
 
 | Teste | Resultado |
@@ -1207,7 +1462,7 @@ Capturas de ecrã em [`docs/capturas/cenario3/`](capturas/cenario3/) (ligadas em
 | Arranque (13 nós com o `arrancar.py`) | Todos os nós arrancaram; os 4 fluxos dos 2 servidores aparecem em todos os clientes ✔. (1.ª tentativa: os servidores falharam com `Network is unreachable` por a rede do CORE ainda não estar pronta → D53) |
 | 3.1 (1.ª execução, antes da D55) · Árvore do S1 com 5 clientes (`ver S1/movie.Mjpeg` em C1–C5, `p` no S1) | Todos a receber, **0 perdidos, 0 duplicados** ✔. PING #1 recebido nos 5 clientes ✔:<br>C1: `S1>O2>O3>C1` (3 saltos, 8,85 ms)<br>C2: `S1>O2>O7>C2` (3 saltos, 9,40 ms)<br>C3: `S1>O2>O7>O6>C3` (4 saltos, 13,81 ms)<br>C4: `S1>O2>O7>O5>C4` (4 saltos, 12,28 ms)<br>C5: `S1>O2>O7>O5>C5` (4 saltos, 8,24 ms)<br>Árvore: O2 replica para O3 e O7; O7 para C2, O6 e O5; O5 para C4 e C5; O6 para C3. O primeiro troço (S1>O2) é comum a todos (+0,71 ms no mesmo PING) — uma só cópia. |
 | Nota 3.1 | C4/C5 foram por O7 e não por O3 (empate em saltos: 4); decidiu o atraso medido. Os atrasos por salto (1–8 ms) são quase só tempo de processamento, porque os links não têm atraso configurado. |
-| Observação: trocas de Origem no O5 | Com as regras D37/D39/D43, o O5 trocou de Origem 6 vezes em ~3 min (O3 ↔ O6 ↔ O7) por causa do ruído das medições de atraso; **0 pacotes perdidos** nos clientes (troca sem corte). Também normal: a candidata do O5 "por O3" para os fluxos do S2 aparece e expira, porque o O3 só lhe reenvia o anúncio quando a 1.ª cópia não veio pelo próprio O5 (D29). → corrigido pela **D55** (a confirmar). 📷 [`d55-antes-O5-trocas-de-origem.png`](capturas/cenario3/d55-antes-O5-trocas-de-origem.png) |
+| Observação: trocas de Origem no O5 | Com as regras D37/D39/D43, o O5 trocou de Origem 6 vezes em ~3 min (O3 ↔ O6 ↔ O7) por causa do ruído das medições de atraso; **0 pacotes perdidos** nos clientes (troca sem corte). Também normal: a candidata do O5 "por O3" para os fluxos do S2 aparece e expira, porque o O3 só lhe reenvia o anúncio quando a 1.ª cópia não veio pelo próprio O5 (D29). → corrigido pela **D55** (a confirmar). 📷 [`d55-antes-O5-trocas-de-origem.png`](capturas/cenario3/d55-antes-O5-trocas-de-origem.png) <br>*Nota posterior:* a causa mais provável do ruído era o Nagle no TCP de controlo → **D67** (2026-12-08). |
 | **3.1 (repetido com a D55, 15:46)** · `ver S1/movie.Mjpeg` em C1–C5, `p` no S1, `e` nos clientes | Todos a receber, **0 perdidos, 0 duplicados** nos 5 clientes ✔ (C1 2656, C2 2874, C3 1335, C4 2286, C5 2703 pacotes no `e`). PING #1 recebido nos 5 ✔:<br>C1: `S1>O2>O3>C1` (3 saltos, 4,22 ms)<br>C2: `S1>O2>O7>C2` (3 saltos, 8,49 ms)<br>C3: `S1>O2>O7>O6>C3` (4 saltos, 10,56 ms)<br>C4: `S1>O2>O3>O5>C4` (4 saltos, 10,06 ms)<br>C5: `S1>O2>O3>O5>C5` (4 saltos, 7,00 ms)<br>Árvore: S1 → O2; O2 replica para O3 e O7; O3 para C1 e O5; O5 para C4 e C5; O7 para C2 e O6; O6 para C3. Os saltos comuns têm o mesmo tempo em todos os clientes (S1>O2 +0,84 ms em todos; O2>O3 +1,39 ms em C1/C4/C5; O2>O7 +3,30 ms em C2/C3) — é o mesmo pacote, copiado só onde os caminhos se separam ✔.<br>📷 [`3.1-C1-ping.png`](capturas/cenario3/3.1-C1-ping.png), [`3.1-C2-C3-C4-C5-ping.png`](capturas/cenario3/3.1-C2-C3-C4-C5-ping.png) |
 | Nota 3.1 (repetido) | Desta vez C4/C5 foram por **O3** (na 1.ª execução foram por O7): os dois caminhos têm 4 saltos e atrasos medidos parecidos, por isso a escolha depende das medições no momento — o que se vê é o ruído de atraso que a D55 trata. Continua a aparecer no log do O5 `S2/clip.Mjpeg: rota por O3 expirou (sem anúncio há 6s)` (e o mesmo para `video2`): é a candidata "por O3" para os fluxos do S2, que só existe enquanto o O3 não recebe a 1.ª cópia do anúncio pelo próprio O5 (D29); não afeta nenhum fluxo ativo. A estabilidade (sem trocas de Origem) é verificada no teste 3.2b. |
 | **3.2 · Replicação (tabelas `t`, ~16:05)** em S1, O2, O3, O5, O6, O7 | Tabelas coerentes com a árvore do 3.1 ✔:<br>S1: `S1/movie` FONTE, **Destinos: O2** (uma só cópia sai do servidor)<br>O2: Origem S1 → Destinos **O3, O7** (1.º ponto de replicação)<br>O3: Origem O2 → Destinos **C1, O5**<br>O7: Origem O2 → Destinos **C2, O6**<br>O5: Origem O3 → Destinos **C4, C5**<br>O6: Origem O7 → Destinos **C3**<br>Todos os nós com ~23 000 pacotes recebidos, **0 perdidos, 0 duplicados**. Os fluxos que ninguém pediu (`S1/outro`, `S2/clip`, `S2/video2`) estão **inativos** em todos os nós (só há anúncios, não há dados — estratégia 1). Cada rota tem reservas (ex.: O6 tem O5 como reserva para o S1; O3 tem O5).<br>📷 [`3.2-tabelas-O2-O3-O5-O7.png`](capturas/cenario3/3.2-tabelas-O2-O3-O5-O7.png), [`3.2-tabelas-O6-S1.png`](capturas/cenario3/3.2-tabelas-O6-S1.png) |
@@ -1217,7 +1472,7 @@ Capturas de ecrã em [`docs/capturas/cenario3/`](capturas/cenario3/) (ligadas em
 | Observação 3.2b | O log do O5 repete `S2/clip.Mjpeg` / `S2/video2.Mjpeg: rota por O3 expirou (sem anúncio há 6s)` (~14 vezes cada em 8 min). É a candidata de reserva "por O3" para os fluxos do S2 (que nenhum cliente está a ver): o O3 recebe o anúncio do S2 por dois lados (O2 e O5) e só o reenvia ao O5 quando a 1.ª cópia chega pelo O2 (D29); como a corrida entre as duas cópias varia, a candidata aparece e expira. Não afeta fluxos ativos — só enche o log. → **D56**: estas expirações deixam de aparecer no ecrã. |
 | **3.3 · Dois servidores ao mesmo tempo** (C4 já a ver `S1/movie`; `ver S2/clip.Mjpeg` no C4 às 16:15:41, `p` no S2) | ✔ O `ATIVAR` percorreu o caminho todo no mesmo segundo (16:15:41): C4 → O5 → O6 → S2 (o `S2/clip` estava inativo em todos os nós, por isso não parou antes do servidor).<br>PING no C4: `S2>O6>O5>C4` (3 saltos, 6,07 ms) — **não passa pelo O2** ✔.<br>O C4 recebe **dois fluxos de servidores diferentes** ao mesmo tempo: `S1/movie` via O5 e `S2/clip` via O5 (594 recebidos, **0 perdidos, 0 duplicados**).<br>Árvores cruzadas, uma por fluxo:<br>O5: `S1/movie` Origem **O3** → C4, C5 · `S2/clip` Origem **O6** → C4<br>O6: `S1/movie` Origem **O7** → C3 · `S2/clip` Origem **S2** → O5<br>S2: `S2/clip` FONTE → Destinos O6 (uma cópia); `S2/video2` continua inativo.<br>Escolha no O5 para o `S2/clip`: via O6 (0,77 ms, 2 saltos) vs via O7 (0,92 ms, 3 saltos) → atrasos empatam (< 2 ms) → decidem os saltos → O6 ✔. O `S1/movie` continuou sem perdas (O5 e O6 com 0 perdidos).<br>📷 [`3.3-C4-dois-fluxos-ping.png`](capturas/cenario3/3.3-C4-dois-fluxos-ping.png), [`3.3-tabelas-O5-O6.png`](capturas/cenario3/3.3-tabelas-O5-O6.png), [`3.3-S2-ativar-tabela.png`](capturas/cenario3/3.3-S2-ativar-tabela.png) |
 | **3.4 · Atraso de 50 ms no link O2–O3** (1.ª tentativa, ~16:30) | ✘ **Bug encontrado.** O `v` do O3 mostra o atraso certo (O2: **50,46 ms**) e a tabela tem uma alternativa muito melhor (via O5: 1,59 ms contra 50,68 ms), mas o O3 **não troca** e fica com a Origem O2. O O5, por sua vez, já mudou sozinho para o O7 (Origem O7, 1 pacote perdido) e já nem tem candidata "via O3"; mas o O3 continua a ter o O5 nos **Destinos** (`C1,O5`).<br>Causa: (1) com o atraso, a 1.ª cópia do anúncio do S1 chega ao O3 pelo O5 (caminho rápido) e o O3 não a reenvia ao O5 (o caminho já tem o O5, D29) → a rota do O5 "via O3" expira (D30) → o O5 passa à reserva O7 (D35), **sem enviar `DESATIVAR` ao O3** (na expiração a Origem antiga não é avisada); (2) o O3 continua com o O5 como Destino e, para evitar ciclos, nunca escolhe um Destino como Origem → fica preso no link lento e continua a enviar dados ao O5, que os descarta. A métrica (D55) não é a causa: 1,59 vs 50,68 ms está muito acima dos 10%/2 ms. → corrigido pela **D57** (a repetir).<br>📷 [`3.4-bug-O5-v-t.png`](capturas/cenario3/3.4-bug-O5-v-t.png), [`3.4-bug-O3-v-t-preso-em-O2.png`](capturas/cenario3/3.4-bug-O3-v-t-preso-em-O2.png) |
-| Observação · arranque (código novo, 2.ª execução) | Logo após o `arrancar.py`, o `v` do O5 mostrava **16 ms** no link O5–O7 (no 3.2 eram 0,48 ms); minutos depois baixou para **1,27 ms**. Efeito do arranque: os 13 programas arrancam ao mesmo tempo na mesma VM (CPU ocupado, janelas a abrir, OSPF do CORE a convergir), as primeiras medições de RTT saem altas e a mediana de 5 (D55) só as "esquece" depois de ~3 medições normais. Consequência: um fluxo pedido logo no arranque pode escolher mal a Origem (o O5 escolheu O7 com o O3 melhor); a troca normal (D37/D38) corrige. → esperar ~30–40 s depois do arranque antes de pedir fluxos.<br>📷 [`arranque-O5-v-link-O7-inflacionado.png`](capturas/cenario3/arranque-O5-v-link-O7-inflacionado.png) |
+| Observação · arranque (código novo, 2.ª execução) | Logo após o `arrancar.py`, o `v` do O5 mostrava **16 ms** no link O5–O7 (no 3.2 eram 0,48 ms); minutos depois baixou para **1,27 ms**. Efeito do arranque: os 13 programas arrancam ao mesmo tempo na mesma VM (CPU ocupado, janelas a abrir, OSPF do CORE a convergir), as primeiras medições de RTT saem altas e a mediana de 5 (D55) só as "esquece" depois de ~3 medições normais. Consequência: um fluxo pedido logo no arranque pode escolher mal a Origem (o O5 escolheu O7 com o O3 melhor); a troca normal (D37/D38) corrige. → esperar ~30–40 s depois do arranque antes de pedir fluxos.<br>*Nota posterior:* o valor ter ficado alto durante minutos (e não só no arranque) encaixa melhor no efeito do Nagle (D67) do que na carga do arranque; a recomendação de esperar ~30–40 s continua válida.<br>📷 [`arranque-O5-v-link-O7-inflacionado.png`](capturas/cenario3/arranque-O5-v-link-O7-inflacionado.png) |
 | **3.4 (repetido com a D57, ~17:08)** · Delay no link O2–O3 | ✔ **O O3 desviou-se do link lento.** `v` do O3: O2 a **97,94 ms** (link com atraso), O5 a 0,35 ms.<br>O3: `S1/movie` **Origem O5** (1,89 ms, 4 saltos) em vez de O2 (98,49 ms), Destinos **C1** (o O5 já não está nos Destinos — D57), 0 perdidos.<br>O5: `S1/movie` Origem O7, Destinos **C4, C5, O3** (o O3 agora recebe do O5); 1 perdido (troca O3 → O7 por expiração no início do teste, D35). `S2/clip` continua Origem O6 → C4, 0 perdidos.<br>PING no C1: `S1>O2>O7>O5>O3>C1` (5 saltos, 18,92 ms) — **o link O2–O3 deixou de ser usado** ✔ (antes: `S1>O2>O3>C1`, 3 saltos).<br>Na tabela do O5 deixa de existir a rota `S1/movie` "via O3": o O3 é vizinho (está no `v`), mas o seu caminho para o S1 passa pelo próprio O5, por isso não lho anuncia (D29).<br>Nota: o PING tem tempos por salto altos (ex.: +8,87 ms no O3) mas os heartbeats medem 0,2–0,5 ms nesses links: a diferença é tempo de processamento dos nós (Python, 13 processos e janelas na mesma VM, fila do socket UDP com o vídeo), não atraso da rede.<br>📷 [`3.4-O3-v-t-origem-O5.png`](capturas/cenario3/3.4-O3-v-t-origem-O5.png), [`3.4-O5-v-t-destino-O3.png`](capturas/cenario3/3.4-O5-v-t-destino-O3.png), [`3.4-C1-ping-desvio.png`](capturas/cenario3/3.4-C1-ping-desvio.png) |
 | **3.4b · Delay reposto a 0** (~17:15) | ✔ **Tudo voltou ao caminho direto.** O3: Origem **O2** (1,41 ms, 2 saltos) contra O5 (2,07 ms, 4 saltos) — atrasos empatam (< 2 ms), decidem os saltos → volta ao O2 (troca sem corte, D37/D38), Destinos C1.<br>O5: o O3 **saiu dos Destinos** (C4, C5) — o O3 enviou `DESATIVAR` ao trocar — e a rota `S1/movie` "via O3" **reapareceu** (1,43 ms, 3 saltos), porque a 1.ª cópia do anúncio volta a chegar ao O3 pelo O2. O O5 mantém a Origem O7 (1,52 ms, 3 saltos): empate com o O3 → mantém a atual (D43/D55). 2 duplicados descartados (pacotes que chegaram pelas duas Origens durante uma troca sem corte, D38).<br>PING #2 no C1: `S1>O2>O3>C1` (3 saltos, 10,46 ms) ✔.<br>**O C1 passou pelas duas trocas do O3 (O2 → O5 → O2) com 0 perdidos** (15 858 recebidos).<br>📷 [`3.4-reposto-O3-t-volta-O2.png`](capturas/cenario3/3.4-reposto-O3-t-volta-O2.png), [`3.4-reposto-O5-t.png`](capturas/cenario3/3.4-reposto-O5-t.png), [`3.4-reposto-C1-ping.png`](capturas/cenario3/3.4-reposto-C1-ping.png) |
 | **3.5 · Falha do O7** (Ctrl+C no O7 às 17:20:43) | O6 ✔: recebeu o `LEAVE` do O7 e reagiu **no mesmo segundo**: `vizinho O7 perdido (LEAVE)` → `Origem O7 falhou (vizinho perdido: LEAVE) -> reserva O5 (D35)` → `Origem O7 -> O5 (reserva); Destinos ['C3']`. Tabela: `S1/movie` Origem **O5** (caminho `S1>O2>O3>O5`, 4 saltos), Destinos C3, **0 perdidos, 0 duplicados** (22 736 recebidos). `S2/clip` não foi afetado (Origem S2 → O5).<br>(Ctrl+C envia `LEAVE`, por isso a deteção é imediata; sem `LEAVE` seria pelos heartbeats, até 6 s.)<br>C3 ✔: continuou a receber sem interrupção — **0 perdidos, 0 duplicados** (25 431 recebidos). PING #3 no C3: `S1>O2>O3>O5>O6>C3` (5 saltos, 13,93 ms) — o caminho novo contorna o O7 e mostra que o O5 também passou a receber do **O3** (a sua Origem também era o O7).<br>C2 ✔ (esperado, D47): o O7 era o seu único vizinho → `Origem O7 falhou … e não há reserva -> à espera de um anúncio (D35)`, os 4 fluxos `deixaram de estar disponíveis` e o cliente avisa `fluxo S1/movie.Mjpeg indisponível de momento`; `e` → `não está a ver nenhum fluxo`.<br>📷 [`3.5-O6-falha-O7-reserva-O5.png`](capturas/cenario3/3.5-O6-falha-O7-reserva-O5.png), [`3.5-C3-continua-C2-sem-fluxo.png`](capturas/cenario3/3.5-C3-continua-C2-sem-fluxo.png) |
@@ -1279,6 +1534,13 @@ Topologia `topologias/etapa2-local.json`: servidores S1 (`movie.Mjpeg`,
 
 ## Questões em aberto
 
+- [ ] **Plano de testes finais (combinado em 2026-12-06):** os testes dos
+      **cenários 1 e 2** (2 servidores) fazem-se só depois da Etapa 4, já com
+      **vídeo real**, para não testar duas vezes. No fim, escolher quais dos
+      testes do cenário 3 (3.1–3.7c, feitos com dados de teste) vale a pena
+      repetir com vídeo.
+      Estado (2026-12-08): cenário 1 com vídeo ✔ (4.1–4.3); cenário 2 com
+      vídeo ✔ (2.1–2.6). Falta escolher o que repetir do cenário 3.
 - [x] **Cliente sem fluxo depois de uma falha (testes 3.5, 3.7):** resolvido
       pela **D59** (o cliente retoma sozinho).
 - [ ] **Testar a Etapa 2 no CORE**: topologia com caminhos alternativos

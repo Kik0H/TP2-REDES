@@ -46,7 +46,7 @@ MEDIANA_N = 5               # D55: atraso do link = mediana das últimas 5 medi�
 ATRASO_DESCONHECIDO = 1.0   # ms, usado enquanto um link ainda não foi medido
 ISOLADO_ARRANQUE = 15.0     # D58a: no arranque, só pede substituto isolado há 15 s
 SUBSTITUTO_PERIODO = 5.0    # D58: repete o pedido a cada 5 s enquanto isolado
-TAXA_DADOS = 20             # D42: pacotes de teste por segundo, por fluxo
+TAXA_DADOS = 20             # D42/D60: imagens (pacotes) por segundo, por fluxo
 
 # ---------------------------------------------------------------------------
 # Tipos de mensagem

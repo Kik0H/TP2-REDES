@@ -47,6 +47,19 @@ def agora_ms():
     return time.monotonic() * 1000.0
 
 
+def sem_nagle(sock):
+    """
+    D67: desliga o algoritmo de Nagle (TCP_NODELAY) nas ligações de controlo.
+    As nossas mensagens são pequenas e sensíveis ao tempo (heartbeats medem o
+    RTT, D24): com o Nagle, um heartbeat enviado logo a seguir a outra
+    mensagem ficava retido até ao ACK, que o outro lado atrasa até ~40 ms.
+    """
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+
+
 class Vizinho:
     """Uma ligação TCP ativa com um vizinho do overlay."""
 
@@ -181,6 +194,12 @@ class No:
         if self.com_comandos:
             self._thread(self._ciclo_comandos, "comandos")
 
+    def ciclo_principal(self, parar):
+        """Thread principal depois do arranque: espera por Ctrl+C / SIGTERM.
+        O cliente substitui-a pelo ciclo das janelas de vídeo (D63)."""
+        while not parar.wait(1):
+            pass
+
     def _thread(self, alvo, nome, *args):
         t = threading.Thread(target=alvo, args=args, daemon=True, name=nome)
         t.start()
@@ -223,6 +242,7 @@ class No:
         for tentativa in range(1, tentativas + 1):
             try:
                 sock = socket.create_connection((ip, P.PORTA_CONTROLO), timeout=3)
+                sem_nagle(sock)
                 break
             except OSError as e:
                 self.log.warning("ligação a %s (%s) falhou [%d/%d]: %s",
@@ -262,6 +282,7 @@ class No:
 
     def _aceitar_vizinho(self, sock, addr):
         """Um vizinho ligou-se a nós: espera HELLO e responde com HELLO."""
+        sem_nagle(sock)
         try:
             sock.settimeout(5)
             leitor = P.LeitorLinhas(sock)

@@ -4,22 +4,27 @@ servidor.py — Servidor de conteúdos (é também um nó do overlay, D14, D17).
 Uso:
     python3 servidor.py <nome> <ip_bootstrapper> <video> [<video> ...] [-v]
 
+Cada <video> é um ficheiro MJPEG (formato do ProgEx); se o caminho dado não
+existir, procura-o em ../videos/ (D64).
+
 Exemplo:
     python3 servidor.py O1 10.0.4.20 movie.Mjpeg outro.Mjpeg
 
 Cada vídeo é um fluxo, identificado por "<nome>/<video>" (D23).
   * A cada 2 s anuncia todos os seus fluxos num só anúncio (D22, D27, D28),
     com um identificador (hora de arranque, nº de sequência) (D29).
-  * Para cada fluxo com Destinos, envia 20 pacotes de teste numerados por
-    segundo (D42). Na Etapa 4 o conteúdo de teste é trocado pelos frames do
-    vídeo. Envia sempre, em contínuo, enquanto houver Destinos (requisito da
-    D36).
+  * Etapa 4: cada fluxo é um vídeo que "passa" a 20 imagens/s, como um canal
+    em direto; para cada fluxo com Destinos envia cada imagem num pacote RTP
+    (PT 26, MJPEG) numerado (D61, D65). No fim do vídeo volta ao início, sem
+    reiniciar o nº de sequência (D60, requisito da D36).
 
 Comandos no terminal (D41): t, v, h.
 """
 
 import os
 import time
+
+VIDEOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "videos")
 
 import protocolo as P
 from no import No
@@ -30,11 +35,11 @@ from rotas import Rota
 class Servidor(No):
 
     TIPO = "servidor"        # enviado no REGISTER (D58b)
-    TAMANHO_TESTE = 1000      # bytes de conteúdo de teste por pacote
-
     def __init__(self, nome, ip_bootstrapper, videos, **kw):
         super().__init__(nome, ip_bootstrapper, **kw)
+        self.caminhos = list(videos)
         self.videos = [os.path.basename(v) for v in videos]
+        self.imagens = {}                           # fluxo -> [jpeg, ...] (D64)
         self.arranque = int(time.time() * 1000)     # identifica esta execução (D29)
         self.seq_anuncio = 0
         self.n_ping = 0
@@ -43,6 +48,13 @@ class Servidor(No):
             self.rotas[fluxo] = Rota(fluxo, nome, fonte=True)
 
     def arrancar(self):
+        for caminho, video in zip(self.caminhos, self.videos):
+            fluxo = "%s/%s" % (self.nome, video)
+            self.imagens[fluxo] = ler_mjpeg(caminho)
+            tam = [len(j) for j in self.imagens[fluxo]]
+            self.log.info("%s: %d imagens (%.1f s a %d/s), %d–%d bytes por imagem",
+                          fluxo, len(tam), len(tam) / P.TAXA_DADOS, P.TAXA_DADOS,
+                          min(tam), max(tam))
         super().arrancar()
         self.log.info("servidor com os fluxos: %s", sorted(self.rotas_fonte()))
         self._thread(self._ciclo_anuncios, "anuncios")
@@ -63,24 +75,33 @@ class Servidor(No):
                 self.enviar_a(nome, msg)
             time.sleep(P.ANUNCIO_PERIODO)
 
-    # -- dados de teste (D42) -------------------------------------------------
+    # -- vídeo (Etapa 4: D60, D61, D65) ---------------------------------------
     def _ciclo_envio(self):
+        """
+        A cada 50 ms avança uma imagem em todos os vídeos ("em direto", D60) e
+        envia-a pelos fluxos com Destinos: 1 imagem = 1 pacote RTP (D61). No
+        fim do vídeo volta à 1.ª imagem; o nº de sequência continua a subir.
+        """
         intervalo = 1.0 / P.TAXA_DADOS
-        seq = {f: 0 for f in self.rotas_fonte()}
+        seq = {f: 0 for f in self.imagens}
         proximo = time.monotonic()
         while self.a_correr.is_set():
             proximo += intervalo
-            for fluxo in seq:
+            for fluxo, imagens in self.imagens.items():
                 seq[fluxo] = (seq[fluxo] + 1) & 0xFFFF
                 with self.lock:
                     ativo = self.rotas[fluxo].ativa()
                 if not ativo:
                     continue
-                conteudo = ("TESTE %s #%d " % (fluxo, seq[fluxo])).encode()
-                conteudo = conteudo.ljust(self.TAMANHO_TESTE, b".")
+                n = seq[fluxo]
+                jpeg = imagens[n % len(imagens)]
                 ts = int(time.monotonic() * 1000)
-                self.reencaminhar(fluxo, None, P.rtp_codificar(seq[fluxo], ts, conteudo))
-            time.sleep(max(0.0, proximo - time.monotonic()))
+                self.reencaminhar(fluxo, None, P.rtp_codificar(n, ts, jpeg, pt=P.RTP_PT_MJPEG))
+            atraso = proximo - time.monotonic()
+            if atraso > 0:
+                time.sleep(atraso)
+            else:
+                proximo = time.monotonic()          # atrasado: não tenta recuperar
 
     # -- PING de teste de percurso (Etapa 3, D51) -----------------------------
     def comando(self, cmd, args):
@@ -106,6 +127,34 @@ class Servidor(No):
     def texto_ajuda(self):
         return (super().texto_ajuda() + "\nServidor: p [fluxo] = enviar PING (todos os fluxos ativos, se omitido)"
                 "\nServidor dos fluxos: " + ", ".join(sorted(self.rotas_fonte())))
+
+
+def resolver_video(caminho):
+    """O caminho dado, ou ../videos/<nome> se não existir (D64)."""
+    if os.path.isfile(caminho):
+        return caminho
+    alternativa = os.path.join(VIDEOS, os.path.basename(caminho))
+    if os.path.isfile(alternativa):
+        return alternativa
+    raise RuntimeError("vídeo não encontrado: %s (nem em %s) — gerar com "
+                       "python3 gerar_videos.py" % (caminho, os.path.normpath(VIDEOS)))
+
+
+def ler_mjpeg(caminho):
+    """Lê um MJPEG do ProgEx: [5 dígitos com o tamanho][JPEG] por imagem."""
+    imagens = []
+    with open(resolver_video(caminho), "rb") as f:
+        while True:
+            cab = f.read(5)
+            if len(cab) < 5:
+                break
+            jpeg = f.read(int(cab))
+            if len(jpeg) < int(cab):
+                break
+            imagens.append(jpeg)
+    if not imagens:
+        raise RuntimeError("vídeo sem imagens: %s" % caminho)
+    return imagens
 
 
 def main():

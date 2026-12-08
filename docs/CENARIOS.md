@@ -20,10 +20,15 @@ Etapa 4 estes ficheiros de vídeo têm de existir em `src/`).
 
 ## Como correr
 
-1. **Copiar para a VM** (Terminal do Mac, dentro de `tp2`):
+1. **Copiar para a VM** (Terminal do Mac, dentro de `tp2`), com os vídeos
+   (Etapa 4, D64 — se ainda não existirem, gerar antes com
+   `cd src && python3 gerar_videos.py`, que precisa do Pillow):
    ```bash
-   tar --exclude='__pycache__' -czf - src topologias | ssh core@192.168.58.202 "mkdir -p ~/tp2 && tar -xzf - -C ~/tp2 && ls ~/tp2/src ~/tp2/topologias"
+   tar --exclude='__pycache__' -czf - src topologias videos | ssh core@192.168.58.202 "mkdir -p ~/tp2 && tar -xzf - -C ~/tp2 && ls ~/tp2/src ~/tp2/topologias ~/tp2/videos"
    ```
+   Para as janelas de vídeo (D63), a VM precisa do Tkinter e do Pillow:
+   `python3 -c "import tkinter; from PIL import Image, ImageTk; print('ok')"`
+   (se faltar: `sudo apt install python3-tk python3-pil python3-pil.imagetk`).
 2. **No CORE:** File → Open → `/home/core/tp2/topologias/cenarioN.xml` → ▶.
 3. **Arrancar tudo** (terminal da VM, não de um nó) (D52):
    ```bash
@@ -34,7 +39,7 @@ Etapa 4 estes ficheiros de vídeo têm de existir em `src/`).
    Abre uma janela por nó com o programa já a correr. Se a rede do CORE ainda
    não estiver pronta, cada nó tenta registar-se de novo durante até 30 s (D53).
    Os clientes arrancam sem ver nada: `l` lista os fluxos, `ver <fluxo>`
-   começa a ver.
+   começa a ver e abre uma janela com o vídeo (fechar a janela = `parar`).
    **Esperar ~30–40 s antes de pedir fluxos:** no arranque as primeiras
    medições de atraso saem altas (13 programas a arrancar na mesma VM, OSPF a
    convergir) e a mediana (D55) demora umas medições a assentar; um `ver` cedo

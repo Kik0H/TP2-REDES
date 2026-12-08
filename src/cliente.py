@@ -21,6 +21,10 @@ Na Etapa 2 os dados são pacotes de teste (D42): o cliente conta recebidos,
 perdidos e duplicados e mostra um resumo a cada 5 s. Na Etapa 4 passa a
 mostrar o vídeo.
 
+Etapa 4: cada fluxo que está a ver abre uma janela com o vídeo (D63), mostrado
+a ritmo fixo a partir de um buffer de 5 imagens (D62). Fechar a janela é o
+mesmo que `parar`. Sem ecrã (sem DISPLAY/Tkinter) só conta as imagens.
+
 Retoma automática (D59): se um fluxo que está a ver falha (ATIVAR_ERRO ou
 "deixou de ser anunciado"), o cliente fica "à espera" e, de 1 em 1 s, volta a
 pedi-lo assim que ele reaparecer na lista — até fazerem `parar`.
@@ -28,6 +32,9 @@ pedi-lo assim que ele reaparecer na lista — até fazerem `parar`.
 
 import time
 from collections import namedtuple
+
+import protocolo as P
+from ecra import BUFFER_IMAGENS, Ecra
 
 from no import No
 from ott import argumentos_base, configurar_logs, correr
@@ -51,6 +58,7 @@ class Cliente(No):
         self.pendentes = {}                  # fluxo -> Pendente, à espera de retomar (D59)
         self._rota_de = {}                   # fluxo -> Rota que está a ver (a rota pode
                                              # ser apagada da tabela quando falha, D59)
+        self.ecra = Ecra(nome, self.texto_estado, self._janela_fechada)   # D62, D63
 
     def arrancar(self):
         super().arrancar()
@@ -58,6 +66,17 @@ class Cliente(No):
         self._thread(self._ciclo_retoma, "retoma")
         if self.ver_ao_arrancar:
             self._thread(self._esperar_e_ver, "ver", self.ver_ao_arrancar)
+
+    def ciclo_principal(self, parar):
+        self.ecra.correr(parar)                 # janelas de vídeo na thread principal (D63)
+
+    def _janela_fechada(self, fluxo):
+        """O utilizador fechou a janela de um fluxo: é o mesmo que `parar` (D63)."""
+        self._thread(self.parar, "parar", fluxo)
+
+    def ao_receber_dados(self, rota, seq, rtp):
+        if P.rtp_pt(rtp) == P.RTP_PT_MJPEG:
+            self.ecra.receber(rota.fluxo, seq, P.rtp_conteudo(rtp))
 
     def _esperar_e_ver(self, fluxo, limite=15.0):
         """--ver: espera que o fluxo apareça nos anúncios e pede-o."""
@@ -82,6 +101,7 @@ class Cliente(No):
                 self.pendentes.pop(fluxo, None)
                 self._rota_de[fluxo] = self.rotas.get(fluxo)
             self.a_ver.add(fluxo)
+            self.ecra.abrir(fluxo)
             self.log.info("a ver %s", fluxo)
         else:
             print("não foi possível ver %s: %s" % (fluxo, motivo), flush=True)
@@ -92,6 +112,7 @@ class Cliente(No):
                 self.log.info("deixou de esperar por %s", fluxo)
         self.a_ver.discard(fluxo)
         self.largar_fluxo(fluxo)
+        self.ecra.fechar(fluxo)
         self.log.info("deixou de ver %s", fluxo)
 
     def ao_receber_ping(self, fluxo, info):
@@ -141,6 +162,9 @@ class Cliente(No):
                         r.ultimo_seq = p.ultimo_seq
                     self._rota_de[fluxo] = r
                 self.a_ver.add(fluxo)
+                rep = self.ecra.reprodutor(fluxo)
+                if rep is not None:
+                    rep.recomecar()                 # volta a encher o buffer (D62)
                 self.log.info("%s retomado automaticamente após %.0f s (D59)", fluxo,
                               time.monotonic() - p.desde if p else 0)
 
@@ -159,9 +183,9 @@ class Cliente(No):
                 if r is None or not r.sou_cliente:
                     continue
                 linhas.append("%s via %s: %d recebidos, %d perdidos, %d duplicados "
-                              "descartados, último nº %s" % (
+                              "descartados, último nº %s%s" % (
                                   fluxo, r.origem or "—", r.recebidos, r.perdidos,
-                                  r.duplicados, r.ultimo_seq))
+                                  r.duplicados, r.ultimo_seq, self._texto_buffer(fluxo)))
                 if com_ping and fluxo in self.ultimo_ping:
                     linhas.append("último " + self.ultimo_ping[fluxo])
             agora = time.monotonic()
@@ -170,6 +194,31 @@ class Cliente(No):
                               "%d perdidos até à falha) (D59)" % (
                                   fluxo, agora - p.desde, p.recebidos, p.perdidos))
         return linhas
+
+    def _texto_buffer(self, fluxo):
+        rep = self.ecra.reprodutor(fluxo)
+        if rep is None:
+            return ""
+        return "; vídeo: %d mostradas, %d interrupções, buffer %d/%d" % (
+            rep.mostradas, rep.interrupcoes, rep.nivel(), BUFFER_IMAGENS)
+
+    def texto_estado(self, fluxo):
+        """Linha de estado da janela de vídeo (D63)."""
+        with self.lock:
+            r = self._rota_de.get(fluxo) or self.rotas.get(fluxo)
+            pendente = fluxo in self.pendentes
+            base = ("via %s · %d recebidos · %d perdidos" % (
+                r.origem or "—", r.recebidos, r.perdidos) if r else "")
+        rep = self.ecra.reprodutor(fluxo)
+        extra = ""
+        if rep is not None:
+            extra = " · buffer %d/%d · %d mostradas · %d interrupções" % (
+                rep.nivel(), BUFFER_IMAGENS, rep.mostradas, rep.interrupcoes)
+            if rep.a_encher:
+                extra += " · a encher o buffer"
+        if pendente:
+            extra += " · à espera de que volte (D59)"
+        return base + extra
 
     # -- comandos -----------------------------------------------------------------
     def comando(self, cmd, args):

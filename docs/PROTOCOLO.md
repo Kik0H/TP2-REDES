@@ -129,7 +129,7 @@ No cliente (D59): se um fluxo que está a ver falha, fica "à espera" e, de
 1 em 1 s, pede-o de novo mal ele volte a ser anunciado (até `parar`). Os
 pacotes que faltaram durante a falha contam como perdidos.
 
-## Pacotes de dados (D23, D42, D46)
+## Pacotes de dados (D23, D46, D60–D65)
 
 UDP, porta 6001. Cada nó, ao reencaminhar, escreve o seu nome como remetente.
 
@@ -141,7 +141,8 @@ UDP, porta 6001. Cada nó, ao reencaminhar, escreve o seu nome como remetente.
 ```
 
 - RTP versão 2, tipo 26 (MJPEG), nº de sequência de 16 bits, timestamp em ms.
-- Na Etapa 2 o conteúdo é de teste (1000 bytes, 20 pacotes/s por fluxo); na Etapa 4 passa a ser um frame do vídeo.
+- Conteúdo (Etapa 4): **uma imagem JPEG inteira por pacote** (5–17 KB; o IP fragmenta, D61), 20 por segundo por fluxo ativo. O vídeo repete em ciclo e o nº de sequência continua a subir (D60). (Na Etapa 2 eram 1000 bytes de teste, D42 — substituídos pela D65.)
+- No cliente, as imagens vão para um buffer de reprodução: começa a mostrar com 5 imagens (250 ms) e depois mostra uma a cada 50 ms, numa janela por fluxo (D62, D63).
 - Um nó só aceita pacotes da sua Origem (ou da nova Origem numa troca), descarta os repetidos pelo nº de sequência e envia uma cópia a cada Destino.
 
 ## PING de teste de percurso — Etapa 3 (D51)
@@ -228,7 +229,7 @@ Na pasta `src/`:
 
 ```bash
 python3 bootstrapper.py ../topologias/<topologia>.json [ip_escuta] [-v]
-python3 servidor.py <nome> <ip_bootstrapper> <video> [<video> ...]   # servidor
+python3 servidor.py <nome> <ip_bootstrapper> <video> [<video> ...]   # servidor (vídeos em ../videos/)
 python3 ott.py      <nome> <ip_bootstrapper>                          # nó intermédio
 python3 cliente.py  <nome> <ip_bootstrapper> [--ver <fluxo>]          # cliente
 ```
@@ -243,8 +244,8 @@ Comandos no terminal de cada nó (D41):
 | `p [fluxo]` | servidor | envia um PING de teste de percurso (sem argumento: todos os fluxos ativos) |
 | `h` | todos | ajuda |
 | `l` | cliente | fluxos disponíveis |
-| `ver <fluxo>` / `parar <fluxo>` | cliente | começar / deixar de ver |
-| `e` | cliente | estatísticas: recebidos, perdidos, duplicados; fluxos "à espera de que volte" (D59) |
+| `ver <fluxo>` / `parar <fluxo>` | cliente | começar / deixar de ver (abre / fecha a janela do vídeo, D63) |
+| `e` | cliente | estatísticas: recebidos, perdidos, duplicados; vídeo: imagens mostradas, interrupções, nível do buffer (D62); fluxos "à espera de que volte" (D59) |
 
 Teste local da Etapa 2 (Linux; um terminal por nó):
 

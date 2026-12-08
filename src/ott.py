@@ -42,11 +42,12 @@ def correr(no):
     except (OSError, RuntimeError) as e:
         logging.error("não foi possível arrancar: %s", e)
         sys.exit(1)
-    try:
-        while not parar.wait(1):
-            pass
     except KeyboardInterrupt:
-        pass
+        sys.exit(1)
+    # Ctrl+C passa a só pedir a saída: assim funciona também quando a thread
+    # principal está no ciclo do Tkinter (cliente com janelas, D63)
+    signal.signal(signal.SIGINT, lambda *_: parar.set())
+    no.ciclo_principal(parar)
     no.sair()
 
 
