@@ -902,6 +902,8 @@ Formato de cada entrada: **contexto → decisão → porquê → alternativas re
   continuaram com 0 perdidos.
 - **Capturas:** antes — [`d55-antes-O5-trocas-de-origem.png`](capturas/cenario3/d55-antes-O5-trocas-de-origem.png);
   depois — [`3.2b-logs-O5-O6-sem-trocas.png`](capturas/cenario3/3.2b-logs-O5-O6-sem-trocas.png).
+- **Mantido (2026-12-08):** o grupo decidiu manter o mínimo de 2 ms (e não
+  voltar a 1 ms) depois da D67 — foi o valor usado em todos os testes finais.
 - **Nota posterior (2026-12-08, D67):** a causa principal do "ruído" que
   motivou a D55 era, muito provavelmente, o algoritmo de Nagle no TCP de
   controlo (heartbeats retidos até ~40 ms), e não só o tempo de
@@ -1003,7 +1005,7 @@ Formato de cada entrada: **contexto → decisão → porquê → alternativas re
   (mudar 6 ficheiros e o gerador); pelo nome (frágil).
 - **Implementação:** mensagens `SUBSTITUTO` / `SUBSTITUTO_OK` (nó ↔
   bootstrapper); `HELLO` com `emergencia: true`; thread `failsafe` no nó
-  (verifica a cada 0,5 s). Detalhes a rever: as sugestões vêm por ordem
+  (verifica a cada 0,5 s). Detalhes (validados pelo grupo em 2026-12-08): as sugestões vêm por ordem
   (intermédios antes de servidores, depois por nome) e o nó liga-se à 1.ª
   que responder; só o nó que abriu o link de emergência o fecha.
 - **Verificação (local, 127.0.0.x, topologia S2–O6–{O5,O7}, C4–O5):**
@@ -1048,7 +1050,7 @@ Formato de cada entrada: **contexto → decisão → porquê → alternativas re
   sem fazer nada); custo baixo (só o `cliente.py`, sem mudar o protocolo);
   tentar não custa nada (verificação local, só envia `ATIVAR` quando o
   fluxo é anunciado).
-- **Implementação (a rever):** as estatísticas continuam depois da retoma
+- **Implementação (validada pelo grupo em 2026-12-08):** as estatísticas continuam depois da retoma
   (se a rota foi apagada e criada de novo, somam-se as anteriores) e os
   pacotes que faltaram durante a falha contam como **perdidos** (salto no
   nº de sequência entre o último pacote antes da falha e o 1.º depois).
@@ -1161,7 +1163,7 @@ pacote RTP (PT 26, nº de sequência = nº da imagem) a cada 50 ms; o cliente
   vídeo real.
 - **Alternativas rejeitadas:** manter uma opção `--teste`.
 
-### Implementação e testes da Etapa 4 (a rever pelo grupo)
+### Implementação e testes da Etapa 4 (validados pelo grupo em 2026-12-08)
 - `src/gerar_videos.py` (D64): lê o `movie.Mjpeg` do ProgEx e escreve em
   `videos/` o `movie` (cópia) e `outro` (azul), `clip` (verde) e `video2`
   (laranja) com o nome numa etiqueta (JPEG qualidade 75; 5–17 KB por imagem).
@@ -1169,7 +1171,9 @@ pacote RTP (PT 26, nº de sequência = nº da imagem) a cada 50 ms; o cliente
   `../videos/` se o caminho não existir); a cada 50 ms avança uma imagem em
   todos os vídeos e envia-a nos fluxos ativos (D60, D61).
 - `ecra.py` (novo): `Reprodutor` = buffer da D62 (por ordem de nº de
-  sequência; máximo 60 imagens; conta mostradas, interrupções e descartadas);
+  sequência; alvo de 5 imagens = nível normal, máximo de 60 imagens = limite
+  de segurança, só atingido se o ecrã parar ≥ 3 s; conta mostradas,
+  interrupções e descartadas);
   `Ecra` = janelas Tkinter da D63. O Tkinter tem de correr na thread
   principal, por isso o `ott.correr` passa a chamar `no.ciclo_principal()`
   (no cliente é o ciclo das janelas) e o Ctrl+C passa a só pedir a saída.
@@ -1325,10 +1329,10 @@ pacote RTP (PT 26, nº de sequência = nº da imagem) a cada 50 ms; o cliente
 
 ---
 
-## Detalhes de implementação da Etapa 2 (a rever pelo grupo)
+## Detalhes de implementação da Etapa 2 (validados pelo grupo em 2026-12-08)
 
 Pequenas escolhas feitas ao escrever o código, dentro das decisões acima.
-Confirmar ou alterar:
+Revistas e confirmadas pelo grupo (2026-12-08).
 
 **Correção necessária encontrada nos testes**
 - O `HELLO` passou a levar o **IP configurado** do nó (`ip`). Antes, o IP de
@@ -1337,7 +1341,7 @@ Confirmar ou alterar:
   um router pode ligar por outra interface — o problema da D09). Os pacotes de
   dados iam para um IP sem ninguém à escuta.
 
-**Medição do atraso (D24, D39)**
+**Medição do atraso (D24, D55, D67)**
 - `HEARTBEAT {t, eco, espera}`: RTT = agora − eco − espera, só com o relógio
   de quem mede. Ao ligar a um vizinho envia-se logo um heartbeat, e quem
   recebe um heartbeat sem eco responde de imediato — o atraso fica medido em
@@ -1374,7 +1378,8 @@ Confirmar ou alterar:
 **Servidor e cliente**
 - O servidor só envia dados de um fluxo enquanto ele tem Destinos; o nº de
   sequência continua a contar mesmo sem Destinos. Conteúdo de teste de
-  1000 bytes; timestamp RTP em ms; tipo RTP 26 (MJPEG).
+  1000 bytes *(substituído pelas imagens do vídeo na Etapa 4, D65)*;
+  timestamp RTP em ms; tipo RTP 26 (MJPEG).
 - O servidor é um nó normal: também reencaminha anúncios e dados de outros
   servidores.
 - Cliente: comandos `l` (lista), `ver <fluxo>`, `parar <fluxo>`,
@@ -1385,10 +1390,10 @@ Confirmar ou alterar:
   D36/D45/D47.
 - A manutenção (expirações, D36, trocas pendentes) corre a cada 0,2 s.
 
-## Detalhes de implementação da Etapa 1 (a rever pelo grupo)
+## Detalhes de implementação da Etapa 1 (validados pelo grupo em 2026-12-08)
 
 Pequenas escolhas feitas ao escrever o código, dentro das decisões acima.
-Confirmar ou alterar:
+Revistas e confirmadas pelo grupo (2026-12-08).
 
 - Nomes das mensagens: `REGISTER`, `REGISTER_OK`, `REGISTER_ERR`, `HELLO`,
   `HEARTBEAT`, `LEAVE` (ver [PROTOCOLO.md](PROTOCOLO.md)).
@@ -1445,6 +1450,15 @@ Arranque com `arrancar.py 2`. Servidores S1 (`movie`, `outro`) e S2 (`clip`,
 | **2.5c · Fechar as janelas: o link de emergência fecha** | ✔ Fechadas as duas janelas no C1: `S1/movie: sem Destinos -> DESATIVAR a O2 (poda)` (16:45:54), `S2/clip: … (poda)` (16:45:56) → 16:45:57 **`link de emergência com O2 fechado: há vizinhos originais e nenhum fluxo passa por ele (D58)`** → o C1 fica só com o O3 (topologia configurada).<br>📷 [`c2-2.5c-C1-link-emergencia-fecha.png`](capturas/etapa4/c2-2.5c-C1-link-emergencia-fecha.png) |
 | **2.6 · Falha do O3 com reserva configurada** (`arrancar.py 2r`: C1 com vizinhos O3 e O4; C1 a ver `S1/movie`; Ctrl+C no O3 às 16:48:21) | ✔ C1: `vizinho O3 perdido (LEAVE)` → **no mesmo segundo** `Origem O3 falhou … -> reserva O4 (D35)` → `Origem O3 -> O4 (reserva)`. Nenhum "isolado" nem link de emergência (não foi preciso o fail-safe).<br>✔ Vídeo: **0 perdidos, 0 interrupções** (182 recebidos antes, 382 depois, buffer 4/5) — a troca demorou menos do que o intervalo entre imagens e o buffer (250 ms) cobriu-a.<br>**Comparação 2.5 × 2.6 (para o relatório):** sem reserva configurada, o fail-safe (D58) + retoma (D59) recuperam em ~1–2,5 s (31–51 imagens perdidas, 1 interrupção por fluxo) e dependem do bootstrapper; com uma reserva já configurada a recuperação é imediata e sem perdas. As duas proteções complementam-se: a reserva configurada é mais rápida, o fail-safe cobre o que a configuração não previu.<br>📷 [`c2r-2.6-C1-reserva-0-perdidos.png`](capturas/etapa4/c2r-2.6-C1-reserva-0-perdidos.png) |
 
+## Testes realizados (Etapa 4 — vídeo, CORE — cenário 3) — 2026-12-08
+
+Arranque com `arrancar.py 3` (código com a D67). Repetição do 3.1 + 3.3 com
+vídeo real (escolha do grupo). Capturas com prefixo `c3-`.
+
+| Teste | Resultado |
+|---|---|
+| **3.1 + 3.3 com vídeo** (C1–C5 a ver `S1/movie`; C4 também `S2/clip`; ~5 min, 13 programas e 6 janelas na mesma VM) | ✔ **6 janelas a mostrar vídeo ao mesmo tempo**; as 5 do `S1/movie` mostram **a mesma imagem no mesmo instante** (um só fluxo partilhado, "em direto", D60). Todos os clientes com **0 perdidos, 0 duplicados, 0 interrupções**, buffer 4–5/5 (ex.: C1 4 903 recebidos, C5 3 657, C4 `clip` 2 865).<br>✔ PING `movie`: C1 `S1>O2>O3>C1` (3,66 ms); C2 `S1>O2>O7>C2` (2,58 ms); C3 `S1>O2>O7>O6>C3` (3,83 ms); C4 `S1>O2>O3>O5>C4` (4,13 ms); C5 `S1>O2>O3>O5>C5` (4,04 ms). PING `clip` no C4: `S2>O6>O5>C4` (0,73 ms).<br>✔ Árvores: O2 Origem S1 → **O3, O7**; O3 Origem O2 → C1, O5; O7 Origem O2 → C2, O6; O5 `movie` Origem **O3** → C4, C5 e `clip` Origem **O6** → C4; O6 `movie` Origem **O7** → C3 e `clip` Origem **S2** → O5 — iguais às do 3.1/3.3, com as duas árvores cruzadas no O5 e no O6.<br>✔ Estabilidade: nenhuma troca de Origem nos logs dos intermédios durante o teste; atrasos dos links ~0,1–0,6 ms (D67). A VM aguentou a carga sem interrupções no vídeo.<br>📷 [`c3-6-janelas-5-clientes.png`](capturas/etapa4/c3-6-janelas-5-clientes.png), [`c3-C1-C4-e-ping.png`](capturas/etapa4/c3-C1-C4-e-ping.png), [`c3-C5-e-ping.png`](capturas/etapa4/c3-C5-e-ping.png), [`c3-O2-O3-O5-O6-t.png`](capturas/etapa4/c3-O2-O3-O5-O6-t.png), [`c3-O7-t.png`](capturas/etapa4/c3-O7-t.png) |
+
 ## Testes realizados (Etapas 2 e 3, CORE — cenário 3, D50/D54) — 2026-12-06
 
 Arranque com `arrancar.py 3`. Servidores S1 (`movie`, `outro`) e S2 (`clip`,
@@ -1483,13 +1497,6 @@ Capturas de ecrã em [`docs/capturas/cenario3/`](capturas/cenario3/) (ligadas em
 | **3.7b · O6 volta e o link de emergência fecha** | ✔ Com o O6 de volta, o `v` do S2 mostra os dois vizinhos: `O6` e `O5 (link de emergência, D58)` — o link **manteve-se** porque o `S2/clip` do C4 passava por ele. Depois de `parar S2/clip.Mjpeg` no C4 (18:04:05): `DESATIVAR S2/clip.Mjpeg de O5` → `sem Destinos -> deixa de enviar` → `link de emergência com O5 fechado: há vizinhos originais e nenhum fluxo passa por ele` → o S2 fica só com o O6 (topologia configurada).<br>📷 [`3.7-S2-link-emergencia-fecha.png`](capturas/cenario3/3.7-S2-link-emergencia-fecha.png) |
 | **3.7c · Retoma automática (D59)** — repetição do 3.7 com o código novo, sem escrever nada nos clientes (Ctrl+C no O6 às 18:28:18) | ✔ **C3** (isolado): `indisponível de momento` → `link de emergência com O5 criado (D58)` → `à espera de que volte` → 18:28:20 fluxos conhecidos de novo via O5 → **`S1/movie.Mjpeg retomado automaticamente após 2 s (D59)`**; continua a contar (2383 → 3084 recebidos), **50 perdidos** (~2,5 s de falha).<br>✔ **C4**: desta vez o O5 respondeu `ATIVAR_ERRO … sem rota para o fluxo` (no 3.7 o O5 tinha reparado a rota antes de o erro chegar — depende da corrida entre a falha e o link de emergência do S2) → `à espera de que volte` → 18:28:20 `S2/clip` conhecido via O5 → **`retomado automaticamente após 3 s (D59)`**; **60 perdidos** (~3 s).<br>Os dois clientes recuperaram **sem nenhum comando**, qualquer que fosse a ordem dos acontecimentos. O tempo de recuperação (2–3 s) é: link de emergência (imediato) + até 2 s pelo próximo anúncio do servidor (D27) + até 1 s pela verificação da retoma (D59).<br>📷 [`3.7c-C3-C4-retoma-automatica-D59.png`](capturas/cenario3/3.7c-C3-C4-retoma-automatica-D59.png) |
 
-## Testes realizados (Etapa 2, CORE — cenário 2, D48)
-
-| Teste | Resultado |
-|---|---|
-| 1 · Árvore de distribuição (`cenario2.json`, clientes O5 e O6 a ver `O1/movie.Mjpeg`) | O2 (router n3): Origem O1, **Destinos O3 e O4** — é o n3 que replica ✔. O3: Origem O2, Destinos O5, reserva via O4 (3 saltos) ✔. O4: Origem O2, Destinos O6, reserva via O3 ✔. O pedido do O6 (via O4) **parou no O2**, já ativo (D32) ✔. `O1/outro.Mjpeg` conhecido mas inativo ✔. 0 pacotes perdidos ✔ (2026-11-24) |
-| 5 · Atraso de 100 ms no link n3–n7 | O O3 trocou para a rota pelo O4 (51 ms contra 101 ms) ✔. O O4 não foi afetado na sua rota (via O2, 0,6 ms) ✔. **Limitação observada:** o atraso estimado da ligação O3–O4 subiu para ~50 ms por causa de uma rota IP assimétrica entre os IPs dos routers → ver D49 |
-
 ## Testes realizados (Etapa 2, local com 127.0.0.x)
 
 Topologia `topologias/etapa2-local.json`: servidores S1 (`movie.Mjpeg`,
@@ -1519,43 +1526,54 @@ Topologia `topologias/etapa2-local.json`: servidores S1 (`movie.Mjpeg`,
 | Nó bloqueado 9 s (SIGSTOP em O1) | O2 declara O1 morto após 6 s sem heartbeat; ao recuperar, O1 religa-se em ~1 s pelo refresh ✔ |
 | Reentrada de O3 | Volta a ligar-se a O2 normalmente ✔ |
 
-## Testes realizados (Etapa 1, CORE — cenário 1, D19/D20)
+## Trabalho futuro (para o relatório)
 
-| Teste | Resultado |
-|---|---|
-| Arranque: bootstrapper (n2) + O1 (n1), O2 (router n3), O3 (n5), O4 (n6) | Bootstrapper registou os 4 nós; O2 com vizinhos O1, O3, O4; restantes com vizinho O2 ✔ (2026-11-03) |
-| 1 · Saída limpa (Ctrl+C no n5/O3) | O2 remove O3 de imediato (`LEAVE`) ✔ |
-| 2 · Reentrada do O3 | O3 volta a ligar-se ao O2 ✔ |
-| 3 · Nó bloqueado (Ctrl+Z no n6/O4, ~10 s, depois `fg`) | O2 deteta a falha após 6 s sem heartbeat; após o `fg`, religação automática pelo refresh ✔ |
-| 4 · Morte abrupta (`kill -9` no O4) | O2 deteta de imediato (ligação fechada); bootstrapper expira o O4 após ~15 s ✔ |
-| 6 · Nome inválido (O9) | Registo recusado (`REGISTER_ERR`), o nó termina com erro ✔ |
-| 5 · Link n3–n6 com 100% de perda e depois reposto | O4 expirou no bootstrapper após 15 s ✔; com o link reposto, O4 voltou a registar-se e O2 religou-se automaticamente ✔; **bug:** O2 também expirou no bootstrapper sem ter falhado → corrigido (D21), repetir o teste |
-| 5 (repetido após D21) | O2 deteta a perda do O4 por falta de heartbeat (6 s) ✔; tentativas de religação com 1 tentativa e sem bloquear o refresh ✔; O4 expira no bootstrapper (~17 s) e o O2 deixa de tentar ✔; **O2 não expirou** ✔; com o link reposto, O4 regista-se (12:50:56) e o O2 religa-se no refresh seguinte (12:50:59) ✔ |
+- **Enviar logo as rotas a um vizinho novo** (decidido deixar para trabalho
+  futuro, 2026-12-08): depois de um link de emergência (D58), os fluxos
+  demoram 2–3 s a voltar (até 2 s pelo anúncio seguinte + até 1 s pela
+  retoma, D59); se um nó enviasse as rotas que conhece a um vizinho novo, a
+  recuperação baixaria para ~1 s.
+- **Fragmentar as imagens na aplicação** (D61): vários pacotes RTP por
+  imagem, como no RFC 2435, para que a perda de um fragmento não faça
+  perder a imagem inteira.
+- **Pausa no cliente** (D60): guardar as imagens recebidas enquanto está em
+  pausa, sem afetar os outros clientes do mesmo fluxo.
+- **Nós do overlay em PCs (uma interface) ou com IP de loopback nos routers**
+  (D20, D49, teste 2.4b): evita rotas IP assimétricas (RTT/2 errado) e
+  permite que uma ligação de overlay sobreviva ao corte do cabo cujo IP usa.
+- **Atraso de reprodução adaptativo** (D62): ajustar o tamanho do buffer ao
+  jitter medido, em vez de 5 imagens fixas.
 
 ## Questões em aberto
 
-- [ ] **Plano de testes finais (combinado em 2026-12-06):** os testes dos
+- [x] **Plano de testes finais (combinado em 2026-12-06):** os testes dos
       **cenários 1 e 2** (2 servidores) fazem-se só depois da Etapa 4, já com
       **vídeo real**, para não testar duas vezes. No fim, escolher quais dos
       testes do cenário 3 (3.1–3.7c, feitos com dados de teste) vale a pena
       repetir com vídeo.
       Estado (2026-12-08): cenário 1 com vídeo ✔ (4.1–4.3); cenário 2 com
-      vídeo ✔ (2.1–2.6). Falta escolher o que repetir do cenário 3.
+      vídeo ✔ (2.1–2.6). Do cenário 3, o grupo escolheu repetir com vídeo
+      o **3.1 + 3.3** (5 clientes com o `movie` + C4 também com o `clip`,
+      numa só execução); as falhas ficam cobertas pelos testes 2.4–2.6.
+      **Feito (2026-12-08):** todos os testes com vídeo concluídos.
 - [x] **Cliente sem fluxo depois de uma falha (testes 3.5, 3.7):** resolvido
       pela **D59** (o cliente retoma sozinho).
-- [ ] **Testar a Etapa 2 no CORE**: topologia com caminhos alternativos
+- [x] **Testar a Etapa 2 no CORE**: topologia com caminhos alternativos
       (Cenário 2) e um 2.º servidor com 2 fluxos; testes com atrasos e perdas
       configurados nos links (para ver as rotas seguirem o menor atraso).
+      **Feito:** cenário 3 (3.1–3.7c) e cenário 2 com vídeo (2.1–2.6:
+      atraso de 100 ms, corte de link, falhas com e sem reserva).
 - [ ] Rever os "Detalhes de implementação da Etapa 2".
-- [ ] **2 servidores com 2 fluxos cada — obrigatório na entrega final.**
+- [x] **2 servidores com 2 fluxos cada — obrigatório na entrega final.**
       O professor confirmou (2026-11-28) que a solução final tem de estar
       implementada e demonstrada com 2 servidores, como diz o requisito da
       pág. 3 (apesar de os cenários de teste do enunciado terem 1 servidor).
       O protocolo já suporta vários servidores (D23, D28; testado localmente
       com S1 e S2). Cenários com 2 servidores criados (D50). **Testado no CORE
       no cenário 3 (2026-12-06, teste 3.3)**: S1 e S2 ao mesmo tempo, com
-      árvores cruzadas e um cliente (C4) a receber fluxos dos dois. Falta
-      repetir nos cenários 1 e 2.
+      árvores cruzadas e um cliente (C4) a receber fluxos dos dois.
+      **Feito também com vídeo real nos cenários 1 (4.2), 2 (2.2) e 3
+      (2026-12-08).**
 
 - [x] **Pergunta do professor (2026-11-03) — falha de um nó com tráfego:**
       respondida pelas D35 (quem assume), D36 (deteção), D37 (regresso) e
